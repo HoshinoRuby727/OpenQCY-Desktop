@@ -1,89 +1,100 @@
 # OpenQCY Desktop
 
-[![build](https://github.com/GiorgioRafael/OpenQCY-Desktop/actions/workflows/build.yml/badge.svg)](https://github.com/GiorgioRafael/OpenQCY-Desktop/actions/workflows/build.yml)
-[![release](https://img.shields.io/github/v/release/GiorgioRafael/OpenQCY-Desktop?display_name=tag&sort=semver)](https://github.com/GiorgioRafael/OpenQCY-Desktop/releases/latest)
-[![licença](https://img.shields.io/github/license/GiorgioRafael/OpenQCY-Desktop)](LICENSE)
+Controle seus fones QCY pelo Windows: cancelamento de ruído, equalizador, gestos, bateria e mais. Sem celular, conta ou serviço na nuvem.
 
-## Download
+[Read in English](README.md) · [Licença: MIT](LICENSE)
 
-[![Baixar para Windows](https://img.shields.io/badge/Baixar-Windows_11_x64-25c98b?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/GiorgioRafael/OpenQCY-Desktop/releases/latest/download/OpenQCY-Desktop-Setup.exe)
+![OpenQCY Desktop com um MeloBuds N70](docs/screenshots/main.png)
 
-Baixe e execute `OpenQCY-Desktop-Setup.exe`. O instalador é autocontido, instala somente para o usuário atual e não exige o runtime do .NET nem acesso de administrador.
+## Sobre este fork
 
-[ZIP portátil](https://github.com/GiorgioRafael/OpenQCY-Desktop/releases/latest/download/OpenQCY-Desktop-win-x64.zip) · [Todas as versões](https://github.com/GiorgioRafael/OpenQCY-Desktop/releases)
+Este é um fork de [GiorgioRafael/OpenQCY-Desktop](https://github.com/GiorgioRafael/OpenQCY-Desktop). Ele foi criado porque o repositório original estava inativo havia meses: o último commit é de 5 de setembro de 2026, e os pull requests abertos depois disso não tinham sido incorporados.
 
-> [!NOTE]
-> As compilações comunitárias ainda não são assinadas. O Windows pode exibir "Editor desconhecido" ou um aviso do Microsoft Defender SmartScreen. Confira o download com o arquivo `SHA256SUMS.txt` da versão.
+O projeto original e a pesquisa sobre o N70 são trabalho de GiorgioRafael. Este fork acrescenta:
 
-OpenQCY Desktop é um controlador open source para fones QCY no Windows. O primeiro modelo suportado é o **QCY MeloBuds N70 (HT18)**.
+- suporte ao QCY MeloBuds Pro
+- interface em inglês e português, de acordo com o idioma do Windows
+- primeira conexão que mantém as configurações já gravadas nos fones, em vez de substituí-las
 
-> [!IMPORTANT]
-> Este é um projeto comunitário independente, sem afiliação, endosso ou suporte da QCY ou da Dongguan Hele Electronics Co., Ltd. QCY e MeloBuds são marcas de seus respectivos proprietários.
+## Fones compatíveis
 
-## Estado do projeto
+| Modelo | Vendor ID | Situação |
+| --- | --- | --- |
+| QCY MeloBuds N70 | `23872`, `23877` | Validado em hardware pelo projeto original, firmware 3.0.13 |
+| QCY MeloBuds Pro | `19786` | **Experimental.** A descoberta e a conexão funcionam em hardware real. A alteração de configurações ainda não foi verificada |
 
-O OpenQCY Desktop já possui uma implementação real para o QCY MeloBuds N70. Em 3 de agosto de 2026, o aplicativo foi validado no Windows com o vendor ID `23877` e o firmware `L 3.0.13 · R 3.0.13`:
+A QCY vende um segundo produto chamado "MeloBuds Pro", com vendor ID `36978`. Ele usa comandos diferentes e **não** é compatível. O aplicativo confere o vendor ID, portanto não se conecta a ele por engano.
 
-- descoberta BLE ativa pelos dados do fabricante QCY (`0x521C`)
-- conexão ao serviço `A001` e respostas por notificações
-- leitura real do firmware e das baterias esquerda, direita e do estojo
-- reconexão automática pelo endereço de controle salvo localmente, pelo serviço GATT em cache ou pelo próximo anúncio do N70
-- inicialização opcional com o Windows, em segundo plano somente pela área de notificação
-- interfaces da janela principal e da área de notificação em inglês
-- leitura de ANC, modo jogo, modo sono, LDAC, multiponto, vento, volume dos avisos e desligamento automático
-- detecção de uso ligada e desligada pela interface do PC, com confirmação lida do fone
-- perfil local reaplicado quando o N70 reconecta
+## Recursos
 
-![Configurações do OpenQCY Desktop](docs/screenshots/main.png)
+| | N70 | MeloBuds Pro |
+| --- | :---: | :---: |
+| Bateria de cada fone e do estojo | ✓ | ✓ |
+| Cenas de cancelamento de ruído e transparência | ✓ | ✓ |
+| Intensidade ajustável do controle de ruído | | ✓ |
+| Equalizador de dez bandas | ✓ | ✓ |
+| Presets de equalizador | Depende do firmware | ✓ |
+| Balanço dos canais | | ✓ |
+| Gestos de toque | ✓ | ✓ |
+| LDAC, multiponto, modo jogo, modo sono | ✓ | ✓ |
+| Desligamento automático | ✓ | ✓ |
+| Encontrar meus fones | | ✓ |
 
-![Painel do OpenQCY Desktop na área de notificação](docs/screenshots/tray.png)
+A detecção de uso, a redução de vento e o volume dos avisos funcionam quando os fones informam que têm suporte. Os gestos exibidos são os que os seus fones informam.
 
-Controles cotidianos implementados:
+O aplicativo também fica na bandeja do sistema, pode iniciar com o Windows e pode reaplicar seu perfil quando os fones se reconectam.
 
-- Bateria dos lados esquerdo e direito e do estojo
-- ANC, transparência, modo normal e os cinco modos reais do N70 (adaptativo, ambiente interno, deslocamento, ambiente ruidoso e anti-vento)
-- Presets e curva personalizada de múltiplas bandas
-- Personalização dos gestos de toque
-- Detecção de uso com reaplicação automática ao reconectar
-- LDAC, multiponto, modo jogo, modo sono e redução de vento
-- Volume dos avisos e desligamento automático
+## Instalação
 
-O firmware testado expõe diretamente os gestos e aceita o comando de EQ paramétrico, mas não expõe a característica antiga de presets `0000000B`. Por isso, o OpenQCY libera a curva personalizada de dez bandas e só libera a troca direta de presets quando o firmware realmente oferecer esse canal. Nem todos os comandos foram exercitados em todas as variantes de firmware do N70; capacidades ausentes ficam desativadas, sem envio de bytes presumidos.
-
-Atualização de firmware, conta, telemetria, anúncios e loja estão explicitamente fora do escopo.
-
-## Tecnologia
-
-- C# 14 e .NET 10 LTS
-- WinUI 3 / Windows App SDK
-- APIs Bluetooth GATT do Windows
-- MVVM com CommunityToolkit.Mvvm
-- Instalador e distribuição portátil autocontidos para Windows 11
-
-A identidade visual se chama **OpenQCY Glass**: uma interpretação nativa do Windows da clareza, profundidade, cantos amplos e expansão contextual das interfaces modernas da Apple. Ela usa controles WinUI nativos e recursos originais do projeto; não distribui fontes, ícones ou imagens da Apple.
-
-## Compilação
-
-Pré-requisitos:
-
-- Windows 11
-- SDK do .NET 10
-- Inno Setup 6.7 ou posterior (somente para criar o instalador localmente)
+Este fork ainda não publicou uma versão, então é preciso compilar o código. Você precisa do Windows 11 e do [SDK do .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 ```powershell
-dotnet restore -r win-x64
-dotnet build -c Debug -p:Platform=x64 -p:RuntimeIdentifier=win-x64
+git clone https://github.com/HoshinoRuby727/OpenQCY-Desktop.git
+cd OpenQCY-Desktop
 dotnet run -c Debug -p:Platform=x64 -p:RuntimeIdentifier=win-x64
-dotnet test tests/OpenQCY.Desktop.Tests.csproj -c Release
+```
+
+Para gerar o instalador, instale também o Inno Setup 6.7 ou mais recente e execute:
+
+```powershell
 pwsh ./scripts/build-installer.ps1 -Version 0.2.0
 ```
 
-O GitHub Actions gera as duas distribuições. Enviar uma tag semântica como `v0.2.0` publica o instalador, o ZIP portátil e os checksums no GitHub Releases. Consulte o [guia de lançamento](docs/releasing.md), a [arquitetura](docs/architecture.md), a [pesquisa do protocolo](docs/protocol-research.md) e a [linha de base de desempenho](docs/performance.md).
+As compilações não são assinadas, então o SmartScreen do Windows pode exibir um aviso.
 
-## Segurança
+## Como conectar
 
-O OpenQCY Desktop nunca tenta adivinhar nem testar comandos por força bruta. Um comando precisa ter evidência pública de interoperabilidade ou uma captura anonimizada de hardware pertencente ao usuário, testes determinísticos e confirmação por leitura antes de ser liberado. Consulte a evidência exata em [pesquisa do protocolo](docs/protocol-research.md).
+1. Emparelhe os fones com o Windows normalmente.
+2. Feche o aplicativo da QCY no celular. Ele pode ocupar a conexão de controle.
+3. Abra o OpenQCY Desktop.
 
-## Licença
+Se os fones não forem encontrados, guarde-os no estojo, feche-o por alguns segundos e abra-o perto do PC. O canal de controle usa Bluetooth Low Energy, e os fones podem anunciá-lo só por pouco tempo. O aplicativo tenta de novo a cada 30 segundos.
 
-[MIT](LICENSE)
+## Idioma
+
+A interface aparece em português quando o idioma de exibição do Windows é português, e em inglês nos demais casos. Para escolher manualmente, defina a variável de ambiente `OPENQCY_LANGUAGE` como `en` ou `pt-BR` antes de abrir o aplicativo. Os erros técnicos de Bluetooth aparecem sempre em inglês.
+
+## Desenvolvimento
+
+```powershell
+dotnet test tests/OpenQCY.Desktop.Tests.csproj -c Release
+dotnet run --project Diagnostics/OpenQCY.Probe
+```
+
+A ferramenta de diagnóstico mostra o que os fones informam e não altera nada, a menos que você use `--disable-wear-detection`. A saída ajuda em relatos de problemas, mas remova antes os endereços Bluetooth.
+
+- [Arquitetura](docs/architecture.md)
+- [Pesquisa do protocolo](docs/protocol-research.md)
+- [Como contribuir](CONTRIBUTING.md)
+- [Publicação de versões](docs/releasing.md)
+
+## Privacidade e segurança
+
+Tudo fica no seu PC. Não há telemetria, e atualizações de firmware estão fora do escopo. O aplicativo só envia comandos respaldados por documentação pública ou capturas em hardware, e relê as configurações quando o protocolo permite.
+
+## Créditos
+
+- [GiorgioRafael](https://github.com/GiorgioRafael), autor do projeto original
+- [HttpKiwi/OpenQCY](https://github.com/HttpKiwi/OpenQCY) e [hui1601/Quicky](https://github.com/hui1601/Quicky), pelas informações públicas sobre o protocolo
+
+Este é um projeto comunitário independente, sem afiliação ou endosso da QCY ou da Dongguan Hele Electronics Co., Ltd. QCY e MeloBuds são marcas de seus respectivos proprietários.

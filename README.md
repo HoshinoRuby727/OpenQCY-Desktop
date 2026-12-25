@@ -1,91 +1,102 @@
 # OpenQCY Desktop
 
-[![build](https://github.com/GiorgioRafael/OpenQCY-Desktop/actions/workflows/build.yml/badge.svg)](https://github.com/GiorgioRafael/OpenQCY-Desktop/actions/workflows/build.yml)
-[![release](https://img.shields.io/github/v/release/GiorgioRafael/OpenQCY-Desktop?display_name=tag&sort=semver)](https://github.com/GiorgioRafael/OpenQCY-Desktop/releases/latest)
-[![license](https://img.shields.io/github/license/GiorgioRafael/OpenQCY-Desktop)](LICENSE)
+Control QCY earbuds from Windows: noise cancellation, equalizer, touch gestures, battery levels and more. No phone, account or cloud service needed.
 
-## Download
+[Leia em português](README.pt-BR.md) · [License: MIT](LICENSE)
 
-[![Download for Windows](https://img.shields.io/badge/Download-Windows_11_x64-25c98b?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/GiorgioRafael/OpenQCY-Desktop/releases/latest/download/OpenQCY-Desktop-Setup.exe)
+![OpenQCY Desktop with a MeloBuds N70](docs/screenshots/main.png)
 
-Download and run `OpenQCY-Desktop-Setup.exe`. The installer is self-contained, installs only for the current user, and does not require the .NET runtime or administrator access.
+## About this fork
 
-[Portable ZIP](https://github.com/GiorgioRafael/OpenQCY-Desktop/releases/latest/download/OpenQCY-Desktop-win-x64.zip) · [All releases](https://github.com/GiorgioRafael/OpenQCY-Desktop/releases)
+This is a fork of [GiorgioRafael/OpenQCY-Desktop](https://github.com/GiorgioRafael/OpenQCY-Desktop). It was created because the original repository had been inactive for months: its last commit was on September 5, 2026, and pull requests opened since then had not been merged.
 
-> [!NOTE]
-> Community builds are currently unsigned. Windows may show an "Unknown publisher" or Microsoft Defender SmartScreen warning. Verify the download with the release's `SHA256SUMS.txt` file.
+The original project and its N70 research are the work of GiorgioRafael. This fork adds:
 
-OpenQCY Desktop is an open-source Windows controller for QCY earbuds. The first supported target is the **QCY MeloBuds N70 (HT18)**.
+- support for the QCY MeloBuds Pro
+- an interface in English and Portuguese that follows the Windows language
+- a first connection that keeps the settings already on your earbuds instead of replacing them
 
-> [!IMPORTANT]
-> This is an independent community project. It is not affiliated with, endorsed by, or supported by QCY or Dongguan Hele Electronics Co., Ltd. QCY and MeloBuds are trademarks of their respective owners.
+## Supported earbuds
 
-[Leia em Português](README.pt-BR.md)
+| Model | Vendor ID | Status |
+| --- | --- | --- |
+| QCY MeloBuds N70 | `23872`, `23877` | Validated on hardware by the original project, firmware 3.0.13 |
+| QCY MeloBuds Pro | `19786` | **Experimental.** Discovery and connection work on real hardware. Changing settings has not been verified yet |
 
-## Project status
+QCY sells a second product called "MeloBuds Pro" with vendor ID `36978`. It uses different commands and is **not** supported. The app checks the vendor ID, so it will not connect to it by mistake.
 
-OpenQCY Desktop now has a hardware-backed QCY MeloBuds N70 implementation. On August 3, 2026, the Windows app was validated against vendor ID `23877`, firmware `L 3.0.13 · R 3.0.13`:
+## Features
 
-- active BLE discovery through QCY manufacturer data (`0x521C`)
-- connection to service `A001` and notification-based command responses
-- real firmware and left/right/case battery readings
-- automatic reconnect from the locally remembered control address, cached Windows GATT service, or the next N70 advertisement
-- optional startup with Windows, running silently from the notification area until opened
-- English desktop and notification-area interfaces
-- state reads for ANC, game mode, sleep mode, LDAC, multipoint, wind detection, prompt volume, and auto power-off
-- wear detection enabled and disabled from the desktop UI, followed by device readback
-- a local profile that is reapplied when the N70 reconnects
+| | N70 | MeloBuds Pro |
+| --- | :---: | :---: |
+| Battery for each earbud and the case | ✓ | ✓ |
+| Noise cancellation scenes and transparency | ✓ | ✓ |
+| Adjustable noise control strength | | ✓ |
+| Ten-band equalizer | ✓ | ✓ |
+| Equalizer presets | Depends on firmware | ✓ |
+| Channel balance | | ✓ |
+| Touch gestures | ✓ | ✓ |
+| LDAC, multipoint, game mode, sleep mode | ✓ | ✓ |
+| Automatic power off | ✓ | ✓ |
+| Find my earbuds | | ✓ |
 
-![OpenQCY Desktop settings](docs/screenshots/main.png)
+Wear detection, wind reduction and prompt volume work when the earbuds report support for them. The gestures shown are the ones your earbuds report.
 
-![OpenQCY Desktop notification-area panel](docs/screenshots/tray.png)
+The app also lives in the notification area, can start with Windows, and can reapply your profile when the earbuds reconnect.
 
-Implemented daily controls:
+## Install
 
-- Left, right, and case battery state
-- ANC, transparency, normal mode, and the five real N70 ANC scenes (adaptive, indoor, commuting, noisy, and anti-wind)
-- EQ presets and a custom multi-band curve
-- Touch gesture mapping
-- Wear detection with automatic reapply on reconnect
-- LDAC, multipoint, game mode, sleep mode, and wind-noise handling
-- Prompt volume and auto power-off
-
-The N70 firmware tested here exposes touch mappings directly and supports the parametric EQ command, but does not expose the legacy `0000000B` preset characteristic. OpenQCY therefore enables custom ten-band curves and only enables direct preset switching when that characteristic is actually available. Not every write path has yet been exercised on every N70 firmware variant; unsupported capabilities stay disabled instead of sending guessed commands.
-
-Firmware flashing, account features, telemetry, ads, and store pages are explicitly out of scope.
-
-## Technology
-
-- C# 14 and .NET 10 LTS
-- WinUI 3 / Windows App SDK
-- Windows Bluetooth GATT APIs
-- MVVM with CommunityToolkit.Mvvm
-- Self-contained Windows 11 installer and portable distribution
-
-The UI design language is called **OpenQCY Glass**: a Windows-native interpretation of the clarity, depth, large radii, and contextual expansion found in modern Apple interfaces. It uses native WinUI controls and original project assets; it does not ship Apple fonts, icons, or artwork.
-
-## Build
-
-Prerequisites:
-
-- Windows 11
-- .NET 10 SDK
-- Inno Setup 6.7 or later (only when building the installer locally)
+This fork has not published a release yet, so build it from source. You need Windows 11 and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 ```powershell
-dotnet restore -r win-x64
-dotnet build -c Debug -p:Platform=x64 -p:RuntimeIdentifier=win-x64
+git clone https://github.com/HoshinoRuby727/OpenQCY-Desktop.git
+cd OpenQCY-Desktop
 dotnet run -c Debug -p:Platform=x64 -p:RuntimeIdentifier=win-x64
-dotnet test tests/OpenQCY.Desktop.Tests.csproj -c Release
+```
+
+To build the installer, also install Inno Setup 6.7 or later and run:
+
+```powershell
 pwsh ./scripts/build-installer.ps1 -Version 0.2.0
 ```
 
-The GitHub Actions pipeline builds both distributions. Pushing a semantic version tag such as `v0.2.0` publishes the installer, portable ZIP, and checksums to GitHub Releases. See the [release guide](docs/releasing.md), [Architecture](docs/architecture.md), [Protocol research](docs/protocol-research.md), and the [performance baseline](docs/performance.md).
+Builds are unsigned, so Windows SmartScreen may show a warning.
 
-## Safety
+## Connecting
 
-OpenQCY Desktop never guesses or brute-forces commands against connected earbuds. A command must have public interoperability evidence or a redacted capture from user-owned hardware, deterministic tests, and a readback/acknowledgement path before it is enabled. See the exact N70 evidence in [Protocol research](docs/protocol-research.md).
+1. Pair the earbuds with Windows as usual.
+2. Close the QCY app on your phone. It can hold the control connection.
+3. Open OpenQCY Desktop.
 
-## License
+If the earbuds are not found, put them in the case, close it for a few seconds, then open it near the PC. The control channel uses Bluetooth Low Energy, and the earbuds may only announce it for a short time. The app retries every 30 seconds.
 
-[MIT](LICENSE)
+## Language
+
+The interface uses Portuguese when the Windows display language is Portuguese, and English for every other language. To override it, set the `OPENQCY_LANGUAGE` environment variable to `en` or `pt-BR` before starting the app. Technical Bluetooth errors are always in English.
+
+## Development
+
+```powershell
+dotnet test tests/OpenQCY.Desktop.Tests.csproj -c Release
+dotnet run --project Diagnostics/OpenQCY.Probe
+```
+
+The probe prints what your earbuds report and changes nothing unless you pass `--disable-wear-detection`. Its output is useful in bug reports, but remove any Bluetooth addresses first.
+
+- [Architecture](docs/architecture.md)
+- [Protocol research](docs/protocol-research.md)
+- [Contributing](CONTRIBUTING.md)
+- [Releasing](docs/releasing.md)
+
+To add a language, add a table to [Services/UiText.cs](Services/UiText.cs) and return it from `ForCulture`.
+
+## Privacy and safety
+
+Everything stays on your PC. There is no telemetry, and firmware updates are out of scope. The app only sends commands backed by public documentation or hardware captures, and reads settings back where the protocol allows it.
+
+## Credits
+
+- [GiorgioRafael](https://github.com/GiorgioRafael), author of the original project
+- [HttpKiwi/OpenQCY](https://github.com/HttpKiwi/OpenQCY) and [hui1601/Quicky](https://github.com/hui1601/Quicky), for public protocol information
+
+This is an independent community project. It is not affiliated with or endorsed by QCY or Dongguan Hele Electronics Co., Ltd. QCY and MeloBuds are trademarks of their respective owners.

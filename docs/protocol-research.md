@@ -1,4 +1,8 @@
-# QCY MeloBuds N70 protocol research
+# QCY protocol research
+
+This document covers the MeloBuds N70 first, then the [MeloBuds Pro](#qcy-melobuds-pro).
+
+## QCY MeloBuds N70
 
 Status: **hardware validated for the core Windows control path**.
 
@@ -97,6 +101,37 @@ Off RX:  FF 05 2C 03 00 01 01
 ```
 
 The write preserves the music and ANC action bytes read from the device. The desktop UI was used to turn the feature on, read it back, turn it off, and read it back again. The final tested state was off, which prevents removal/insertion from automatically pausing or resuming playback.
+
+## QCY MeloBuds Pro
+
+Status: **discovery and connection observed on hardware; writes not yet validated**.
+
+| Field | Result |
+| --- | --- |
+| Advertised vendor ID | `19786` (`0x4D4A`) |
+| Windows service | `A001`, reached through the advertised control address |
+| Observation date | 2026-12-25 |
+
+Observed on hardware:
+
+- The advertisement parses with the same layout as the N70. The case level is `0` while the case is closed or absent.
+- The control address equals the classic Bluetooth address.
+- The app connected to `A001`, subscribed to `1002`, and completed the initial state read. The link dropped during a second read, so no transcript was recorded.
+- While audio is connected the earbuds advertise only intermittently. Windows reports the BLE device as unavailable between advertisements.
+- Classic RFCOMM services `7033`, `7034`, and `1101` also exist. The first two did not answer documented reads. `1101` speaks a different, undocumented protocol and must not be used.
+
+Taken from public interoperability sources listed below, and still to be confirmed on hardware:
+
+| Purpose | Command |
+| --- | --- |
+| Select EQ preset | `FF 05 22 03 <index> 00 00` |
+| Custom EQ | `0x22` with ten bands, written to the selected preset |
+| Channel balance | `FF 03 16 01 <0-100>`, 50 is centered |
+| Find earbuds | `FF 03 05 01 <01 or 00>`, no readable state |
+| Never power off | `0x14` with 50000 minutes |
+| ANC strength | third byte of `0x17`: 0-2 for indoor, commuting, and noisy; 1-6 for transparency |
+
+QCY also sells a different product under the same name, with vendor ID `36978`, a six-band EQ, and other opcodes for game mode and multipoint. It is deliberately not matched.
 
 ## Implementation evidence and attribution
 
