@@ -56,7 +56,13 @@ It can also reapply your profile when the earbuds reconnect. This is off by defa
 
 ## Install
 
-This fork has not published a release yet, so build it from source. You need Windows 11 and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
+Download [OpenQCY-Desktop-Setup.exe](https://github.com/HoshinoRuby727/OpenQCY-Desktop/releases/latest/download/OpenQCY-Desktop-Setup.exe) and run it. You need Windows 11 (x64). A portable ZIP and checksums are on the [releases page](https://github.com/HoshinoRuby727/OpenQCY-Desktop/releases/latest).
+
+The files are unsigned, so Windows SmartScreen may show a warning.
+
+### Build from source
+
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 ```powershell
 git clone https://github.com/HoshinoRuby727/OpenQCY-Desktop.git
@@ -67,10 +73,8 @@ dotnet run -c Debug -p:Platform=x64 -p:RuntimeIdentifier=win-x64
 To build the installer, also install Inno Setup 6.7 or later and run:
 
 ```powershell
-pwsh ./scripts/build-installer.ps1 -Version 0.2.0
+pwsh ./scripts/build-installer.ps1 -Version 0.3.0
 ```
-
-Builds are unsigned, so Windows SmartScreen may show a warning.
 
 ## Connecting
 

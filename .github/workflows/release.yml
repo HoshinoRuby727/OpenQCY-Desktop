@@ -9,7 +9,7 @@ on:
       version:
         description: "Semantic version without the v prefix"
         required: true
-        default: "0.2.0"
+        default: "0.3.0"
 
 permissions:
   contents: write
@@ -97,7 +97,8 @@ jobs:
             'artifacts/SHA256SUMS.txt',
             '--verify-tag',
             '--title',
-            "OpenQCY Desktop ${{ github.ref_name }}",
-            '--generate-notes'
+            "OpenQCY Desktop ${{ github.ref_name }}"
           )
+          $notes = 'docs/releases/${{ github.ref_name }}.md'
+          $arguments += if (Test-Path $notes) { '--notes-file', $notes } else { '--generate-notes' }
           & gh @arguments

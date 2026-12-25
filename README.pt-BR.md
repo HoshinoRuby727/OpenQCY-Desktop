@@ -56,7 +56,13 @@ Ele também pode reaplicar seu perfil quando os fones se reconectam. Essa opçã
 
 ## Instalação
 
-Este fork ainda não publicou uma versão, então é preciso compilar o código. Você precisa do Windows 11 e do [SDK do .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0).
+Baixe o [OpenQCY-Desktop-Setup.exe](https://github.com/HoshinoRuby727/OpenQCY-Desktop/releases/latest/download/OpenQCY-Desktop-Setup.exe) e execute-o. É preciso ter o Windows 11 (x64). Há também um ZIP portátil e os checksums na [página de versões](https://github.com/HoshinoRuby727/OpenQCY-Desktop/releases/latest).
+
+Os arquivos não são assinados, então o SmartScreen do Windows pode exibir um aviso.
+
+### Compilar o código
+
+Você precisa do [SDK do .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 ```powershell
 git clone https://github.com/HoshinoRuby727/OpenQCY-Desktop.git
@@ -67,10 +73,8 @@ dotnet run -c Debug -p:Platform=x64 -p:RuntimeIdentifier=win-x64
 Para gerar o instalador, instale também o Inno Setup 6.7 ou mais recente e execute:
 
 ```powershell
-pwsh ./scripts/build-installer.ps1 -Version 0.2.0
+pwsh ./scripts/build-installer.ps1 -Version 0.3.0
 ```
-
-As compilações não são assinadas, então o SmartScreen do Windows pode exibir um aviso.
 
 ## Como conectar
 
