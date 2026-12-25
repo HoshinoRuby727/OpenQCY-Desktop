@@ -36,14 +36,20 @@ public sealed partial class UiTextTests
     [TestMethod]
     public void EveryInterfaceStringHasAPortugueseTranslation()
     {
-        var viewModel = Read("ViewModels", "MainPageViewModel.cs");
+        var viewModel = Read("ViewModels", "MainPageViewModel.cs") +
+            Read("ViewModels", "EqualizerBandViewModel.cs");
+        var gestures = Read("ViewModels", "GestureViewModel.cs");
         var keys = CodeKey().Matches(viewModel).Select(match => match.Groups[1].Value)
             .Concat(OptionKey().Matches(viewModel).Select(match => match.Groups[1].Value))
             .Concat(new[] { Read("MainPage.xaml"), Read("Views", "TrayFlyout.xaml") }
                 .SelectMany(xaml => XamlKey().Matches(xaml))
                 .Select(match => match.Groups[1].Value.Replace("\\'", "'")))
-            .Concat(QcyDeviceModel.N70.EqualizerPresets.Keys)
-            .Concat(QcyDeviceModel.MeloBudsPro.EqualizerPresets.Keys)
+            .Concat(QcyDeviceModel.All.SelectMany(model => model.EqualizerPresets.Keys))
+            .Concat(GestureAction().Matches(gestures).Select(match => match.Groups[1].Value))
+            .Concat(GestureTitle().Matches(viewModel).Select(match => match.Groups[1].Value)
+                .SelectMany(title => new[] { title, $"{title} · left", $"{title} · right" }))
+            .Concat(FilterNames().Match(viewModel).Groups[1].Value.Split(',').Select(name => name.Trim(' ', '"')))
+            .Append("Unknown")
             .Distinct()
             .ToArray();
 
@@ -76,6 +82,15 @@ public sealed partial class UiTextTests
     // Selectable values: ["Name"] = id, and defaults or list items such as "5 minutes" => 5.
     [GeneratedRegex("(?:\\[\"([^\"]+)\"\\] = )")]
     private static partial Regex OptionKey();
+
+    [GeneratedRegex("\\(\"([^\"]+)\", 0x")]
+    private static partial Regex GestureAction();
+
+    [GeneratedRegex("new\\(\"([^\"]+)\", (?:true|false), 0x")]
+    private static partial Regex GestureTitle();
+
+    [GeneratedRegex("FilterTypeNames =\\s*\\[([^\\]]+)\\]")]
+    private static partial Regex FilterNames();
 
     [GeneratedRegex("services:Tr Key='((?:[^'\\\\]|\\\\.)+)'")]
     private static partial Regex XamlKey();

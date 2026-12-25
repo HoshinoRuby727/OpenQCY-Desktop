@@ -54,6 +54,40 @@ public sealed record QcyDeviceModel(
         SupportsFindEarbuds: true);
 
     /// <summary>
+    /// The N65 frames its commands as Jieli RCSP packets on service A002 and gives several of them
+    /// a different layout, so the client and the interface treat it as its own dialect.
+    /// </summary>
+    public static readonly QcyDeviceModel N65 = new(
+        "QCY MeloBuds N65",
+        "N65",
+        QcyN65Equalizer.Presets.ToDictionary(preset => preset.Name, preset => preset.Id, StringComparer.Ordinal),
+        NeverPowerOffMinutes: ushort.MaxValue,
+        SupportsPresetCommand: true,
+        SupportsNoiseLevels: false,
+        SupportsBalance: true,
+        SupportsFindEarbuds: false);
+
+    public static IReadOnlyList<QcyDeviceModel> All { get; } = [N70, MeloBudsPro, N65];
+
+    /// <summary>
+    /// Vendor ID for a device that is known only by name, or null when the name is not conclusive.
+    /// The MeloBuds Pro is left out on purpose; see <see cref="FromVendorId"/>.
+    /// </summary>
+    public static ushort? VendorIdFromName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || !(Has("QCY") || Has("MeloBuds")))
+        {
+            return null;
+        }
+
+        return Has("N70") ? QcyUuids.N70BlackVendorId
+            : Has("N65") ? QcyUuids.N65VendorId
+            : null;
+
+        bool Has(string part) => name.Contains(part, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// Resolves by vendor ID only. QCY sells a second, incompatible "MeloBuds Pro" (vendor 36978,
     /// six-band EQ and different opcodes), so the product name is not a safe identifier.
     /// </summary>
@@ -61,6 +95,7 @@ public sealed record QcyDeviceModel(
     {
         QcyUuids.N70BlackVendorId or QcyUuids.N70AlternateVendorId => N70,
         QcyUuids.MeloBudsProVendorId => MeloBudsPro,
+        QcyUuids.N65VendorId => N65,
         _ => null,
     };
 }

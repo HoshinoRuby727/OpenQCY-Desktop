@@ -7,21 +7,39 @@ namespace OpenQCY_Desktop.Device;
 public sealed class QcyDeviceClient : IAsyncDisposable
 {
     private static readonly TimeSpan ResponseTimeout = TimeSpan.FromSeconds(2.5);
+    private static readonly TimeSpan PushTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan NoiseTransition = TimeSpan.FromSeconds(3);
+
+    // Opcodes that mean something else, or nothing, on the N65. The N65 pushes some of them with other meanings (0x10).
+    private static readonly HashSet<byte> StandardOnlyOpcodes = [0x06, 0x09, 0x10, 0x14, 0x1D, 0x24, 0x2A, 0x2C];
 
     private readonly IBluetoothDeviceConnection _connection;
     private readonly SemaphoreSlim _commandLock = new(1, 1);
     private readonly object _stateLock = new();
     private readonly Dictionary<byte, TaskCompletionSource<byte[]>> _pendingResponses = [];
+    private readonly Dictionary<byte, TaskCompletionSource<byte>> _pendingAcknowledgements = [];
+    // Framing and dialect are separate: other Jieli models keep the standard commands.
+    private readonly bool _isJieli;
+    private readonly bool _isN65;
+    private readonly Guid _commandUuid;
+    private readonly Guid _notificationUuid;
+    private byte _sequence;
+    private DateTimeOffset _lastNoiseChange = DateTimeOffset.MinValue;
     private bool _disposed;
 
     private QcyDeviceClient(IBluetoothDeviceConnection connection, QcyDeviceModel model)
     {
         _connection = connection;
         Model = model;
+        _isJieli = connection.ServiceUuid == QcyUuids.JieliService;
+        _isN65 = model == QcyDeviceModel.N65;
+        _commandUuid = _isJieli ? QcyUuids.JieliCommand : QcyUuids.Command;
+        _notificationUuid = _isJieli ? QcyUuids.JieliNotification : QcyUuids.Notification;
         State = new QcyDeviceState
         {
             IsConnected = connection.IsConnected,
             DeviceName = model.Name,
+            ProtocolVariant = _isJieli ? QcyProtocolVariant.Jieli : QcyProtocolVariant.Standard,
         };
 
         _connection.ValueChanged += Connection_ValueChanged;
@@ -63,6 +81,19 @@ public sealed class QcyDeviceClient : IAsyncDisposable
 
     public async Task RefreshAsync(CancellationToken cancellationToken = default)
     {
+        if (_isN65)
+        {
+            foreach (var opcode in new byte[]
+            {
+                0x30, 0x2F, 0x17, 0x22, 0x23, 0x4A, 0x27, 0x16, 0x2B,
+            })
+            {
+                await QueryAsync(opcode, cancellationToken);
+            }
+
+            return;
+        }
+
         await ReadDirectCharacteristicsAsync(cancellationToken);
         await QueryAsync(0x2C, cancellationToken);
         if (State.WearDetectionProtocol == QcyWearDetectionProtocol.Unknown)
@@ -134,10 +165,17 @@ public sealed class QcyDeviceClient : IAsyncDisposable
         QcyNoiseControlState expected,
         CancellationToken cancellationToken = default)
     {
+        if (_isN65)
+        {
+            await WriteN65NoiseControlAsync(expected, cancellationToken);
+            return;
+        }
+
         var response = await SendAndAwaitAsync(
             0x17,
             QcyCommands.SetNoiseControl(expected),
-            cancellationToken);
+            cancellationToken,
+            acceptAcknowledgement: true);
         var confirmed = response is null ? null : QcyNoiseControlState.Parse(response);
         if (confirmed != expected)
         {
@@ -153,13 +191,41 @@ public sealed class QcyDeviceClient : IAsyncDisposable
     }
 
     public Task SetGameModeAsync(bool enabled, CancellationToken cancellationToken = default) =>
-        WriteAndConfirmAsync(0x09, QcyCommands.SetGameMode(enabled), cancellationToken);
+        _isN65
+            ? WriteBeforeRestartAsync(
+                0x4A,
+                QcyCommands.SetN65GameMode(enabled),
+                state => state with { GameModeEnabled = enabled },
+                cancellationToken)
+            : WriteAndConfirmAsync(0x09, QcyCommands.SetGameMode(enabled), cancellationToken);
+
+    public Task SetDynamicEqualizerAsync(bool enabled, CancellationToken cancellationToken = default) =>
+        WriteAndConfirmAsync(0x27, QcyCommands.SetDynamicEqualizer(enabled), cancellationToken);
+
+    public async Task SetN65KeyFunctionAsync(
+        byte gesture,
+        byte function,
+        CancellationToken cancellationToken = default)
+    {
+        await WriteAndConfirmAsync(0x2B, QcyCommands.SetN65KeyFunction(gesture, function), cancellationToken);
+        if (State.KeyFunctions.GetValueOrDefault(gesture) != function)
+        {
+            throw new InvalidOperationException(
+                $"The {Model.ShortName} kept gesture 0x{gesture:X2} on function 0x{State.KeyFunctions.GetValueOrDefault(gesture):X2}.");
+        }
+    }
 
     public Task SetSleepModeAsync(bool enabled, CancellationToken cancellationToken = default) =>
         WriteAndConfirmAsync(0x10, QcyCommands.SetSleepMode(enabled), cancellationToken);
 
     public Task SetLdacAsync(bool enabled, CancellationToken cancellationToken = default) =>
-        WriteAndConfirmAsync(0x23, QcyCommands.SetLdac(enabled), cancellationToken);
+        _isN65
+            ? WriteBeforeRestartAsync(
+                0x23,
+                QcyCommands.SetN65Ldac(enabled),
+                state => state with { LdacEnabled = enabled },
+                cancellationToken)
+            : WriteAndConfirmAsync(0x23, QcyCommands.SetLdac(enabled), cancellationToken);
 
     public Task SetMultipointAsync(bool enabled, CancellationToken cancellationToken = default) =>
         WriteAndConfirmAsync(0x24, QcyCommands.SetMultipoint(enabled), cancellationToken);
@@ -179,6 +245,12 @@ public sealed class QcyDeviceClient : IAsyncDisposable
 
     public async Task SetEqualizerPresetAsync(byte presetIndex, CancellationToken cancellationToken = default)
     {
+        if (_isN65)
+        {
+            await WriteAndConfirmAsync(0x22, QcyN65Equalizer.SetPreset(presetIndex), cancellationToken);
+            return;
+        }
+
         if (_connection.Characteristics.Any(info => info.Uuid == QcyUuids.Equalizer && info.CanWrite))
         {
             await _connection.WriteAsync(
@@ -206,7 +278,7 @@ public sealed class QcyDeviceClient : IAsyncDisposable
 
     public async Task SetBalanceAsync(byte value, CancellationToken cancellationToken = default)
     {
-        await SendAndAwaitAsync(QcyCommands.BalanceOpcode, QcyCommands.SetBalance(value), cancellationToken);
+        await SendAndAwaitAsync(QcyCommands.BalanceOpcode, QcyCommands.SetBalance(value), cancellationToken, acceptAcknowledgement: true);
         var response = await QueryAsync(QcyCommands.BalanceOpcode, cancellationToken);
         if (response is not { Length: > 0 } || response[0] != value)
         {
@@ -243,6 +315,11 @@ public sealed class QcyDeviceClient : IAsyncDisposable
         }
     }
 
+    public Task SetN65EqualizerAsync(
+        IReadOnlyList<QcyEqualizerBand> bands,
+        CancellationToken cancellationToken = default) =>
+        WriteAndConfirmAsync(0x22, QcyN65Equalizer.BuildCustom(bands), cancellationToken);
+
     public async Task SetKeyFunctionsAsync(
         IReadOnlyDictionary<byte, byte> mappings,
         CancellationToken cancellationToken = default)
@@ -268,7 +345,13 @@ public sealed class QcyDeviceClient : IAsyncDisposable
                 pending.TrySetCanceled();
             }
 
+            foreach (var pending in _pendingAcknowledgements.Values)
+            {
+                pending.TrySetCanceled();
+            }
+
             _pendingResponses.Clear();
+            _pendingAcknowledgements.Clear();
         }
 
         _commandLock.Dispose();
@@ -277,9 +360,9 @@ public sealed class QcyDeviceClient : IAsyncDisposable
 
     private async Task InitializeAsync(CancellationToken cancellationToken)
     {
-        RequireCharacteristic(QcyUuids.Command, canWrite: true);
-        RequireCharacteristic(QcyUuids.Notification, canNotify: true);
-        await _connection.SubscribeAsync(QcyUuids.Notification, cancellationToken);
+        RequireCharacteristic(_commandUuid, canWrite: true);
+        RequireCharacteristic(_notificationUuid, canNotify: true);
+        await _connection.SubscribeAsync(_notificationUuid, cancellationToken);
         if (_connection.Characteristics.Any(info => info.Uuid == QcyUuids.Battery && info.CanNotify))
         {
             await _connection.SubscribeAsync(QcyUuids.Battery, cancellationToken);
@@ -362,6 +445,19 @@ public sealed class QcyDeviceClient : IAsyncDisposable
 
     private async Task WriteAndConfirmAsync(byte opcode, byte[] packet, CancellationToken cancellationToken)
     {
+        if (_isJieli)
+        {
+            // The N65 acknowledges a write without echoing the value, so read it back.
+            if (await SendAndAwaitAsync(opcode, packet, cancellationToken, acceptAcknowledgement: true) is null ||
+                await QueryAsync(opcode, cancellationToken) is null)
+            {
+                throw new InvalidOperationException(
+                    $"The {Model.ShortName} did not confirm command 0x{opcode:X2}; the change was not considered applied.");
+            }
+
+            return;
+        }
+
         var response = await SendAndAwaitAsync(opcode, packet, cancellationToken);
         if (response is null)
         {
@@ -375,27 +471,124 @@ public sealed class QcyDeviceClient : IAsyncDisposable
         }
     }
 
+    // LDAC and game mode restart the N65 link right after the acknowledgement, so it is the only
+    // confirmation available.
+    private async Task WriteBeforeRestartAsync(
+        byte opcode,
+        byte[] packet,
+        Func<QcyDeviceState, QcyDeviceState> update,
+        CancellationToken cancellationToken)
+    {
+        if (await SendAndAwaitAsync(opcode, packet, cancellationToken, acceptAcknowledgement: true) is null)
+        {
+            throw new InvalidOperationException(
+                $"The {Model.ShortName} did not acknowledge command 0x{opcode:X2}; the change was not considered applied.");
+        }
+
+        UpdateState(update);
+    }
+
+    private async Task WriteN65NoiseControlAsync(QcyNoiseControlState expected, CancellationToken cancellationToken)
+    {
+        // The N65 acknowledges an ANC change at once but ignores it while the previous transition is still
+        // running, and the new mode is only pushed about a second later.
+        var packet = QcyCommands.SetNoiseControl(expected);
+        for (var attempt = 0; attempt < 2 && State.NoiseControl != expected; attempt++)
+        {
+            var wait = _lastNoiseChange + NoiseTransition - DateTimeOffset.UtcNow;
+            if (wait > TimeSpan.Zero)
+            {
+                await Task.Delay(wait, cancellationToken);
+            }
+
+            if (await SendAndAwaitAsync(0x17, packet, cancellationToken, acceptAcknowledgement: true) is null)
+            {
+                throw new InvalidOperationException($"The {Model.ShortName} did not acknowledge the noise control change.");
+            }
+
+            _lastNoiseChange = DateTimeOffset.UtcNow;
+            var deadline = _lastNoiseChange + ResponseTimeout;
+            while (State.NoiseControl != expected && DateTimeOffset.UtcNow < deadline)
+            {
+                await Task.Delay(150, cancellationToken);
+            }
+        }
+
+        if (State.NoiseControl != expected)
+        {
+            await QueryAsync(0x17, cancellationToken);
+        }
+
+        var confirmed = State.NoiseControl;
+        if (confirmed != expected)
+        {
+            throw new InvalidOperationException(
+                $"The {Model.ShortName} reported {FormatNoiseState(confirmed)}, but the app requested {FormatNoiseState(expected)}.");
+        }
+    }
+
     private async Task<byte[]?> SendAndAwaitAsync(
         byte expectedOpcode,
         byte[] packet,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool acceptAcknowledgement = false)
     {
         await _commandLock.WaitAsync(cancellationToken);
         TaskCompletionSource<byte[]> completion;
+        TaskCompletionSource<byte>? acknowledgement = null;
+        byte sequence = 0;
         try
         {
             completion = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
             lock (_stateLock)
             {
                 _pendingResponses[expectedOpcode] = completion;
+                if (_isJieli)
+                {
+                    sequence = _sequence++;
+                    acknowledgement = new TaskCompletionSource<byte>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _pendingAcknowledgements[sequence] = acknowledgement;
+                }
             }
 
-            Trace($"tx {Convert.ToHexString(packet)}");
-            await _connection.WriteAsync(QcyUuids.Command, packet, cancellationToken);
+            var data = _isJieli ? QcyJieliFrame.Wrap(sequence, packet) : packet;
+            Trace($"tx {Convert.ToHexString(data)}");
+            await _connection.WriteAsync(_commandUuid, data, cancellationToken);
 
             try
             {
-                return await completion.Task.WaitAsync(ResponseTimeout, cancellationToken);
+                if (acknowledgement is null)
+                {
+                    return await completion.Task.WaitAsync(ResponseTimeout, cancellationToken);
+                }
+
+                var first = await Task.WhenAny(completion.Task, acknowledgement.Task)
+                    .WaitAsync(ResponseTimeout, cancellationToken);
+                if (first == completion.Task)
+                {
+                    return await completion.Task;
+                }
+
+                var status = await acknowledgement.Task;
+                if (status != 0)
+                {
+                    // An unsupported read is simply a capability the earbuds lack; a refused write is an error.
+                    if (!acceptAcknowledgement)
+                    {
+                        Trace($"query 0x{expectedOpcode:X2}: rejected with status 0x{status:X2}");
+                        return null;
+                    }
+
+                    throw new InvalidOperationException(
+                        $"The {Model.ShortName} rejected command 0x{expectedOpcode:X2} (status 0x{status:X2}).");
+                }
+
+                if (acceptAcknowledgement)
+                {
+                    return completion.Task.IsCompletedSuccessfully ? completion.Task.Result : [];
+                }
+
+                return await completion.Task.WaitAsync(PushTimeout, cancellationToken);
             }
             catch (TimeoutException)
             {
@@ -407,6 +600,10 @@ public sealed class QcyDeviceClient : IAsyncDisposable
             lock (_stateLock)
             {
                 _pendingResponses.Remove(expectedOpcode);
+                if (acknowledgement is not null)
+                {
+                    _pendingAcknowledgements.Remove(sequence);
+                }
             }
 
             _commandLock.Release();
@@ -425,23 +622,57 @@ public sealed class QcyDeviceClient : IAsyncDisposable
             return;
         }
 
-        if (eventArgs.CharacteristicUuid != QcyUuids.Notification)
+        if (eventArgs.CharacteristicUuid != _notificationUuid)
         {
             return;
         }
 
         Trace($"rx {Convert.ToHexString(eventArgs.Value)}");
-        foreach (var command in QcyPacket.Parse(eventArgs.Value))
+        if (!_isJieli)
         {
-            ApplyCommand(command);
-            TaskCompletionSource<byte[]>? completion;
-            lock (_stateLock)
+            foreach (var command in QcyPacket.Parse(eventArgs.Value))
             {
-                _pendingResponses.TryGetValue(command.Opcode, out completion);
+                DispatchCommand(command);
             }
 
-            completion?.TrySetResult(command.Parameters);
+            return;
         }
+
+        foreach (var message in QcyJieliFrame.Parse(eventArgs.Value))
+        {
+            foreach (var command in message.Commands)
+            {
+                DispatchCommand(command);
+            }
+
+            if (message.IsResponse)
+            {
+                TaskCompletionSource<byte>? acknowledgement;
+                lock (_stateLock)
+                {
+                    _pendingAcknowledgements.TryGetValue(message.Sequence, out acknowledgement);
+                }
+
+                acknowledgement?.TrySetResult(message.Status ?? 0);
+            }
+        }
+    }
+
+    private void DispatchCommand(QcyCommand command)
+    {
+        if (_isN65 && StandardOnlyOpcodes.Contains(command.Opcode))
+        {
+            return;
+        }
+
+        ApplyCommand(command);
+        TaskCompletionSource<byte[]>? completion;
+        lock (_stateLock)
+        {
+            _pendingResponses.TryGetValue(command.Opcode, out completion);
+        }
+
+        completion?.TrySetResult(command.Parameters);
     }
 
     private void Connection_Disconnected(object? sender, EventArgs eventArgs)
@@ -450,6 +681,11 @@ public sealed class QcyDeviceClient : IAsyncDisposable
         lock (_stateLock)
         {
             foreach (var pending in _pendingResponses.Values)
+            {
+                pending.TrySetException(new InvalidOperationException($"The {Model.ShortName} disconnected during the command."));
+            }
+
+            foreach (var pending in _pendingAcknowledgements.Values)
             {
                 pending.TrySetException(new InvalidOperationException($"The {Model.ShortName} disconnected during the command."));
             }
@@ -491,6 +727,12 @@ public sealed class QcyDeviceClient : IAsyncDisposable
                 break;
             case 0x09 when parameters.Length >= 1:
                 UpdateState(state => state with { GameModeEnabled = parameters[0] == 0x01 });
+                break;
+            case 0x4A when _isN65 && parameters.Length >= 1:
+                UpdateState(state => state with { GameModeEnabled = parameters[0] == 0x01 });
+                break;
+            case 0x27 when parameters.Length >= 1:
+                UpdateState(state => state with { DynamicEqualizerEnabled = parameters[0] == 0x01 });
                 break;
             case 0x10 when parameters.Length >= 1:
                 UpdateState(state => state with { SleepModeEnabled = parameters[0] == 0x01 });
@@ -536,6 +778,7 @@ public sealed class QcyDeviceClient : IAsyncDisposable
                     {
                         EqualizerPreset = equalizer.PresetIndex,
                         EqualizerGains = equalizer.Bands.Select(band => band.Gain).ToArray(),
+                        Equalizer = equalizer,
                     });
                 }
                 break;

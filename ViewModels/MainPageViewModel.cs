@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using OpenQCY_Desktop.Bluetooth;
@@ -39,6 +40,8 @@ public partial class MainPageViewModel : ObservableObject
     private IBluetoothDeviceConnection? _connection;
     private QcyDeviceClient? _deviceClient;
     private CancellationTokenSource? _promptVolumeDebounce;
+    private CancellationTokenSource? _customEqualizerDebounce;
+    private List<SavedEqualizerCurve> _savedEqualizerCurves = [];
     private CancellationTokenSource? _noiseControlCancellation;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _batteryRefreshTimer;
     private QcyNoiseControlState? _pendingNoiseControl;
@@ -59,6 +62,12 @@ public partial class MainPageViewModel : ObservableObject
 
     public MainPageViewModel()
     {
+        foreach (var gesture in N65Gestures)
+        {
+            gesture.Changed += N65Gesture_Changed;
+        }
+
+        LoadCustomEqualizerBands(QcyN65Equalizer.FactoryTuning.Bands);
         LoadProfile();
         LoadStartupSetting();
     }
@@ -151,6 +160,9 @@ public partial class MainPageViewModel : ObservableObject
     public partial bool GameModeEnabled { get; set; }
 
     [ObservableProperty]
+    public partial bool DynamicEqualizerEnabled { get; set; }
+
+    [ObservableProperty]
     public partial bool WindReductionEnabled { get; set; } = true;
 
     [ObservableProperty]
@@ -199,6 +211,42 @@ public partial class MainPageViewModel : ObservableObject
 
     [ObservableProperty]
     public partial double EqBand10 { get; set; }
+
+    public ObservableCollection<EqualizerBandViewModel> CustomEqualizerBands { get; } = [];
+
+    public ObservableCollection<string> SavedEqualizerCurves { get; } = [];
+
+    public IReadOnlyList<string> FilterTypes => EqualizerBandViewModel.FilterTypes;
+
+    // Factory functions come from the first capture, before any gesture was changed.
+    public IReadOnlyList<GestureViewModel> N65Gestures { get; } =
+    [
+        new("Single tap", true, 0x01, 0x06),
+        new("Single tap", false, 0x02, 0x05),
+        new("Double tap", true, 0x03, 0x01),
+        new("Double tap", false, 0x04, 0x03),
+        new("Triple tap", true, 0x05, 0x02),
+        new("Triple tap", false, 0x06, 0x0B),
+        new("Press and hold", true, 0x09, 0x04),
+        new("Press and hold", false, 0x0A, 0x04),
+    ];
+
+    [ObservableProperty]
+    public partial bool IsLeftEarbudSelected { get; set; } = true;
+
+    public bool IsRightEarbudSelected => !IsLeftEarbudSelected;
+
+    public IReadOnlyList<GestureViewModel> SelectedEarbudGestures =>
+        N65Gestures.Where(gesture => gesture.IsLeft == IsLeftEarbudSelected).ToArray();
+
+    [ObservableProperty]
+    public partial double CustomEqualizerBandCount { get; set; }
+
+    [ObservableProperty]
+    public partial string? SelectedSavedEqualizerCurve { get; set; }
+
+    [ObservableProperty]
+    public partial string EqualizerCurveName { get; set; } = "";
 
     [ObservableProperty]
     public partial string LeftDoubleTap { get; set; } = "Play / pause";
@@ -271,6 +319,13 @@ public partial class MainPageViewModel : ObservableObject
 
     [ObservableProperty]
     public partial bool KeyFunctionsSupported { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsN65Model { get; set; }
+
+    public bool IsStandardModel => !IsN65Model;
+
+    public bool ShowCancellationModes => IsNoiseCancellationSelected && !IsN65Model;
 
     public async Task StartAsync()
     {
@@ -440,6 +495,14 @@ public partial class MainPageViewModel : ObservableObject
             return;
         }
 
+        if (SelectedEqualizerPreset == "Custom" && IsN65Model)
+        {
+            await RunDeviceActionAsync(
+                client => client.SetN65EqualizerAsync(GetCustomEqualizerBands()),
+                UiText.T("Custom equalizer confirmed by the earbuds"));
+            return;
+        }
+
         if (SelectedEqualizerPreset == "Custom")
         {
             if (!EqualizerSupported)
@@ -473,8 +536,96 @@ public partial class MainPageViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void SaveEqualizerCurve()
+    {
+        var name = EqualizerCurveName.Trim();
+        if (name.Length == 0)
+        {
+            SaveStatus = UiText.T("Type a name to save the curve");
+            return;
+        }
+
+        _savedEqualizerCurves.RemoveAll(curve => curve.Name == name);
+        _savedEqualizerCurves.Add(new SavedEqualizerCurve { Name = name, Bands = ToSavedBands(GetCustomEqualizerBands()) });
+        _savedEqualizerCurves.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.CurrentCulture));
+        RefreshSavedEqualizerCurves(name);
+        Save();
+        SaveStatus = UiText.F("Curve “{0}” saved on this PC", name);
+    }
+
+    [RelayCommand]
+    private void DeleteEqualizerCurve()
+    {
+        var name = SelectedSavedEqualizerCurve;
+        if (name is null || _savedEqualizerCurves.RemoveAll(curve => curve.Name == name) == 0)
+        {
+            return;
+        }
+
+        RefreshSavedEqualizerCurves(null);
+        Save();
+        SaveStatus = UiText.F("Curve “{0}” deleted", name);
+    }
+
+    [RelayCommand]
+    private void EditSelectedPreset()
+    {
+        var preset = _model.EqualizerPresets.TryGetValue(SelectedEqualizerPreset, out var id)
+            ? QcyN65Equalizer.GetPreset(id)
+            : null;
+        if (preset is null)
+        {
+            return;
+        }
+
+        LoadCustomEqualizerBands(preset.Bands);
+        QueueCustomEqualizerChange();
+    }
+
+    [RelayCommand]
+    private void SelectLeftEarbud() => IsLeftEarbudSelected = true;
+
+    [RelayCommand]
+    private void SelectRightEarbud() => IsLeftEarbudSelected = false;
+
+    [RelayCommand]
+    private void RestoreFactoryGestures()
+    {
+        _isSynchronizingDevice = true;
+        try
+        {
+            foreach (var gesture in N65Gestures)
+            {
+                gesture.Action = GestureViewModel.FromFunction(gesture.FactoryFunction);
+            }
+        }
+        finally
+        {
+            _isSynchronizingDevice = false;
+        }
+
+        PersistAndRun(
+            async client =>
+            {
+                foreach (var gesture in N65Gestures)
+                {
+                    await client.SetN65KeyFunctionAsync(gesture.Gesture, gesture.FactoryFunction);
+                }
+            },
+            UiText.T("Factory gestures restored on the earbuds"));
+    }
+
+    [RelayCommand]
     private void ResetEqualizer()
     {
+        if (IsN65Model)
+        {
+            LoadCustomEqualizerBands(QcyN65Equalizer.FactoryTuning.Bands);
+            QueueCustomEqualizerChange();
+            SaveStatus = UiText.T("Custom curve reset to the factory tuning");
+            return;
+        }
+
         _isSynchronizingDevice = true;
         try
         {
@@ -508,6 +659,7 @@ public partial class MainPageViewModel : ObservableObject
     partial void OnSelectedNoiseModeChanged(string value)
     {
         OnPropertyChanged(nameof(IsNoiseCancellationSelected));
+        OnPropertyChanged(nameof(ShowCancellationModes));
         if (!_isLoading && !_isSynchronizingDevice)
         {
             ResetNoiseLevel();
@@ -552,6 +704,48 @@ public partial class MainPageViewModel : ObservableObject
         {
             RunWhenConnected(client => client.SetEqualizerPresetAsync(preset), UiText.T("Equalizer confirmed by the earbuds"));
         }
+        else if (value == "Custom" && IsN65Model)
+        {
+            RunWhenConnected(
+                client => client.SetN65EqualizerAsync(GetCustomEqualizerBands()),
+                UiText.T("Custom equalizer confirmed by the earbuds"));
+        }
+    }
+
+    partial void OnCustomEqualizerBandCountChanged(double value)
+    {
+        if (double.IsNaN(value) || _isLoading || _isSynchronizingDevice)
+        {
+            return;
+        }
+
+        var count = (int)Math.Clamp(Math.Round(value), 1, QcyN65Equalizer.MaximumBands);
+        if (count == CustomEqualizerBands.Count)
+        {
+            return;
+        }
+
+        var bands = GetCustomEqualizerBands().Take(count).ToList();
+        while (bands.Count < count)
+        {
+            bands.Add(QcyN65Equalizer.NewBand(bands));
+        }
+
+        LoadCustomEqualizerBands(bands);
+        QueueCustomEqualizerChange();
+    }
+
+    partial void OnSelectedSavedEqualizerCurveChanged(string? value)
+    {
+        var curve = _savedEqualizerCurves.FirstOrDefault(item => item.Name == value);
+        if (curve is null || _isLoading)
+        {
+            return;
+        }
+
+        EqualizerCurveName = curve.Name;
+        LoadCustomEqualizerBands(FromSavedBands(curve.Bands));
+        QueueCustomEqualizerChange();
     }
 
     partial void OnWearDetectionChanged(bool value) => PersistAndRun(
@@ -560,7 +754,9 @@ public partial class MainPageViewModel : ObservableObject
 
     partial void OnLdacEnabledChanged(bool value) => PersistAndRun(
         client => client.SetLdacAsync(value),
-        UiText.T("LDAC sent to the earbuds; the earbuds may restart the connection"));
+        IsN65Model
+            ? UiText.T("LDAC sent; the earbuds restart and OpenQCY reconnects in a few seconds")
+            : UiText.T("LDAC sent to the earbuds; the earbuds may restart the connection"));
 
     partial void OnMultipointEnabledChanged(bool value) => PersistAndRun(
         client => client.SetMultipointAsync(value),
@@ -568,7 +764,9 @@ public partial class MainPageViewModel : ObservableObject
 
     partial void OnGameModeEnabledChanged(bool value) => PersistAndRun(
         client => client.SetGameModeAsync(value),
-        UiText.T("Game mode confirmed by the earbuds"));
+        IsN65Model
+            ? UiText.T("Game mode sent; the earbuds restart and OpenQCY reconnects in a few seconds")
+            : UiText.T("Game mode confirmed by the earbuds"));
 
     partial void OnWindReductionEnabledChanged(bool value) => PersistAndRun(
         client => client.SetWindDetectionAsync(value),
@@ -577,6 +775,43 @@ public partial class MainPageViewModel : ObservableObject
     partial void OnSleepModeEnabledChanged(bool value) => PersistAndRun(
         client => client.SetSleepModeAsync(value),
         UiText.T("Sleep mode confirmed by the earbuds"));
+
+    partial void OnDynamicEqualizerEnabledChanged(bool value)
+    {
+        if (value && IsN65Model && SelectedEqualizerPreset == "Custom" && CanSendToDevice)
+        {
+            SaveStatus = UiText.T("Dynamic EQ only works with a preset, not with the custom curve");
+            App.DispatcherQueue.TryEnqueue(() =>
+            {
+                _isSynchronizingDevice = true;
+                try
+                {
+                    DynamicEqualizerEnabled = false;
+                }
+                finally
+                {
+                    _isSynchronizingDevice = false;
+                }
+            });
+            return;
+        }
+
+        PersistAndRun(
+            client => client.SetDynamicEqualizerAsync(value),
+            value ? UiText.T("Dynamic EQ enabled on the earbuds") : UiText.T("Dynamic EQ disabled on the earbuds"));
+    }
+
+    partial void OnIsLeftEarbudSelectedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsRightEarbudSelected));
+        OnPropertyChanged(nameof(SelectedEarbudGestures));
+    }
+
+    partial void OnIsN65ModelChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsStandardModel));
+        OnPropertyChanged(nameof(ShowCancellationModes));
+    }
 
     partial void OnAutoApplyEnabledChanged(bool value) => Save();
 
@@ -724,6 +959,12 @@ public partial class MainPageViewModel : ObservableObject
             await client.SetNoiseControlAsync(noiseControl);
         }
 
+        if (IsN65Model)
+        {
+            await ApplyN65ProfileAsync(client, profile);
+            return;
+        }
+
         if (state.GameModeEnabled.HasValue && state.GameModeEnabled != profile.GameModeEnabled)
         {
             await client.SetGameModeAsync(profile.GameModeEnabled);
@@ -794,15 +1035,91 @@ public partial class MainPageViewModel : ObservableObject
         }
     }
 
+    private async Task ApplyN65ProfileAsync(QcyDeviceClient client, DeviceProfile profile)
+    {
+        var state = client.State;
+        if (profile.SelectedEqualizerPreset == "Custom")
+        {
+            var desired = FromSavedBands(profile.N65CustomBands);
+            if (desired.Count > 0 &&
+                (state.EqualizerPreset != QcyN65Equalizer.CustomPreset || !HasSameBands(state.Equalizer, desired)))
+            {
+                await client.SetN65EqualizerAsync(desired);
+            }
+        }
+        else if (_model.EqualizerPresets.TryGetValue(profile.SelectedEqualizerPreset, out var preset) &&
+            state.EqualizerPreset != preset)
+        {
+            await client.SetEqualizerPresetAsync(preset);
+        }
+
+        // A preset change turns dynamic EQ off on the earbuds, so it is applied afterwards.
+        state = client.State;
+        if (profile.SelectedEqualizerPreset != "Custom" && state.DynamicEqualizerEnabled.HasValue &&
+            state.DynamicEqualizerEnabled != profile.DynamicEqualizerEnabled)
+        {
+            await client.SetDynamicEqualizerAsync(profile.DynamicEqualizerEnabled);
+        }
+
+        var balance = (byte)Math.Clamp(Math.Round(profile.Balance), 0, 100);
+        if (state.Balance.HasValue && state.Balance != balance)
+        {
+            await client.SetBalanceAsync(balance);
+        }
+
+        foreach (var gesture in N65Gestures)
+        {
+            if (profile.N65Gestures.TryGetValue(gesture.Name, out var action) &&
+                GestureViewModel.ToFunction(action) is { } function &&
+                state.KeyFunctions.TryGetValue(gesture.Gesture, out var current) &&
+                current != function)
+            {
+                await client.SetN65KeyFunctionAsync(gesture.Gesture, function);
+            }
+        }
+
+        // LDAC and game mode restart the N65 link, so only one of them is sent per connection.
+        // The other one is applied after the reconnection.
+        if (state.LdacEnabled.HasValue && state.LdacEnabled != profile.LdacEnabled)
+        {
+            await client.SetLdacAsync(profile.LdacEnabled);
+        }
+        else if (state.GameModeEnabled.HasValue && state.GameModeEnabled != profile.GameModeEnabled)
+        {
+            await client.SetGameModeAsync(profile.GameModeEnabled);
+        }
+    }
+
     private void DeviceClient_StateChanged(object? sender, QcyDeviceState state)
     {
         if (App.DispatcherQueue.HasThreadAccess)
         {
-            ApplyDeviceState(state);
+            HandleDeviceState(state);
         }
         else
         {
-            App.DispatcherQueue.TryEnqueue(() => ApplyDeviceState(state));
+            App.DispatcherQueue.TryEnqueue(() => HandleDeviceState(state));
+        }
+    }
+
+    private void HandleDeviceState(QcyDeviceState state)
+    {
+        var wasConnected = IsDeviceConnected;
+        ApplyDeviceState(state);
+        if (wasConnected && !state.IsConnected && IsN65Model)
+        {
+            // LDAC and game mode restart the N65 link. Reconnect without waiting for the battery timer.
+            DiscoveryStatus = UiText.T("The earbuds restarted the connection; reconnecting…");
+            _ = ReconnectAfterDelayAsync();
+        }
+    }
+
+    private async Task ReconnectAfterDelayAsync()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(6));
+        if (_deviceClient?.State.IsConnected != true)
+        {
+            await DiscoverDevicesAsync();
         }
     }
 
@@ -850,6 +1167,7 @@ public partial class MainPageViewModel : ObservableObject
             }
 
             GameModeEnabled = state.GameModeEnabled ?? GameModeEnabled;
+            DynamicEqualizerEnabled = state.DynamicEqualizerEnabled ?? DynamicEqualizerEnabled;
             SleepModeEnabled = state.SleepModeEnabled ?? SleepModeEnabled;
             LdacEnabled = state.LdacEnabled ?? LdacEnabled;
             MultipointEnabled = state.MultipointEnabled ?? MultipointEnabled;
@@ -868,13 +1186,24 @@ public partial class MainPageViewModel : ObservableObject
 
             Balance = state.Balance ?? Balance;
 
-            if (state.EqualizerPreset.HasValue)
+            if (IsN65Model)
+            {
+                ApplyN65Equalizer(state);
+                foreach (var gesture in N65Gestures)
+                {
+                    if (state.KeyFunctions.TryGetValue(gesture.Gesture, out var function))
+                    {
+                        gesture.Action = GestureViewModel.FromFunction(function);
+                    }
+                }
+            }
+            else if (state.EqualizerPreset.HasValue)
             {
                 SelectedEqualizerPreset = _model.EqualizerPresets
                     .FirstOrDefault(pair => pair.Value == state.EqualizerPreset.Value).Key ?? "Custom";
             }
 
-            if (state.EqualizerGains.Count == 10)
+            if (IsStandardModel && state.EqualizerGains.Count == 10)
             {
                 EqBand1 = state.EqualizerGains[0];
                 EqBand2 = state.EqualizerGains[1];
@@ -914,17 +1243,57 @@ public partial class MainPageViewModel : ObservableObject
         UpdateCapabilities(state);
     }
 
+    private void ApplyN65Equalizer(QcyDeviceState state)
+    {
+        if (!state.EqualizerPreset.HasValue)
+        {
+            return;
+        }
+
+        if (state.EqualizerPreset == QcyN65Equalizer.CustomPreset)
+        {
+            SelectedEqualizerPreset = "Custom";
+
+            // Reloading the editor while the user drags a slider would replace the controls,
+            // so only reload when the earbuds report a different curve.
+            if (state.Equalizer is not null && !HasSameBands(state.Equalizer, GetCustomEqualizerBands()))
+            {
+                LoadCustomEqualizerBands(state.Equalizer.Bands);
+            }
+
+            return;
+        }
+
+        SelectedEqualizerPreset = _model.EqualizerPresets
+            .FirstOrDefault(pair => pair.Value == state.EqualizerPreset.Value).Key ?? SelectedEqualizerPreset;
+    }
+
     private void UpdateCapabilities(QcyDeviceState state)
     {
         var characteristics = _connection?.Characteristics ?? [];
+        var isJieli = state.ProtocolVariant == QcyProtocolVariant.Jieli;
+        var commandUuid = isJieli ? QcyUuids.JieliCommand : QcyUuids.Command;
+        var notificationUuid = isJieli ? QcyUuids.JieliNotification : QcyUuids.Notification;
         var commandChannelSupported = state.IsConnected &&
-            characteristics.Any(info => info.Uuid == QcyUuids.Command && info.CanWrite) &&
-            characteristics.Any(info => info.Uuid == QcyUuids.Notification && info.CanNotify);
+            characteristics.Any(info => info.Uuid == commandUuid && info.CanWrite) &&
+            characteristics.Any(info => info.Uuid == notificationUuid && info.CanNotify);
+        BalanceSupported = state.IsConnected && state.Balance.HasValue;
+        FindEarbudsSupported = state.IsConnected && _model.SupportsFindEarbuds;
+        if (IsN65Model)
+        {
+            EqualizerSupported = commandChannelSupported;
+            EqualizerPresetsSupported = commandChannelSupported;
+            EqualizerCapabilityStatus = !state.IsConnected
+                ? UiText.T("Availability checked on connection")
+                : UiText.T("Presets from the official app · Custom adjusts the factory tuning (0 dB = default sound)");
+            KeyFunctionsSupported = commandChannelSupported && state.KeyFunctions.Count > 0;
+            WearDetectionSupported = false;
+            return;
+        }
+
         EqualizerPresetsSupported = state.IsConnected &&
             (characteristics.Any(info => info.Uuid == QcyUuids.Equalizer && info.CanWrite) ||
                 (_model.SupportsPresetCommand && state.EqualizerPreset.HasValue));
-        BalanceSupported = state.IsConnected && state.Balance.HasValue;
-        FindEarbudsSupported = state.IsConnected && _model.SupportsFindEarbuds;
         WindReductionSupported = !state.IsConnected || state.WindDetectionEnabled.HasValue;
         var customEqualizerConfirmed = state.IsConnected && state.EqualizerGains.Count == 10;
 
@@ -947,6 +1316,19 @@ public partial class MainPageViewModel : ObservableObject
             state.WearDetectionProtocol != QcyWearDetectionProtocol.Unknown;
     }
 
+    private void N65Gesture_Changed(object? sender, EventArgs eventArgs)
+    {
+        if (sender is not GestureViewModel { Function: { } function } gesture ||
+            _isLoading || _isSynchronizingDevice)
+        {
+            return;
+        }
+
+        PersistAndRun(
+            client => client.SetN65KeyFunctionAsync(gesture.Gesture, function),
+            UiText.F("{0} confirmed by the earbuds", gesture.DisplayName));
+    }
+
     private void PersistTouchFunctions()
     {
         Save();
@@ -954,6 +1336,114 @@ public partial class MainPageViewModel : ObservableObject
             client => client.SetKeyFunctionsAsync(BuildKeyFunctionMap(CreateProfile(), client.State.KeyFunctions)),
             UiText.T("Gestures confirmed by the earbuds"));
     }
+
+    private void LoadCustomEqualizerBands(IEnumerable<QcyEqualizerBand> bands)
+    {
+        var wasSynchronizing = _isSynchronizingDevice;
+        _isSynchronizingDevice = true;
+        try
+        {
+            foreach (var band in CustomEqualizerBands)
+            {
+                band.Changed -= CustomEqualizerBand_Changed;
+            }
+
+            CustomEqualizerBands.Clear();
+            foreach (var band in bands.Take(QcyN65Equalizer.MaximumBands))
+            {
+                var item = new EqualizerBandViewModel(CustomEqualizerBands.Count + 1, band);
+                item.Changed += CustomEqualizerBand_Changed;
+                CustomEqualizerBands.Add(item);
+            }
+
+            CustomEqualizerBandCount = CustomEqualizerBands.Count;
+        }
+        finally
+        {
+            _isSynchronizingDevice = wasSynchronizing;
+        }
+    }
+
+    private void CustomEqualizerBand_Changed(object? sender, EventArgs eventArgs)
+    {
+        if (!_isSynchronizingDevice)
+        {
+            QueueCustomEqualizerChange();
+        }
+    }
+
+    private void QueueCustomEqualizerChange()
+    {
+        if (_isLoading)
+        {
+            return;
+        }
+
+        // The official app sends every change right away; the debounce only merges slider drags.
+        if (SelectedEqualizerPreset != "Custom")
+        {
+            _isSynchronizingDevice = true;
+            try
+            {
+                SelectedEqualizerPreset = "Custom";
+            }
+            finally
+            {
+                _isSynchronizingDevice = false;
+            }
+        }
+
+        Save();
+        if (!CanSendToDevice || !IsN65Model)
+        {
+            return;
+        }
+
+        _customEqualizerDebounce?.Cancel();
+        _customEqualizerDebounce?.Dispose();
+        _customEqualizerDebounce = new CancellationTokenSource();
+        _ = SendCustomEqualizerAfterDelayAsync(_customEqualizerDebounce.Token);
+    }
+
+    private IReadOnlyList<QcyEqualizerBand> GetCustomEqualizerBands() =>
+        CustomEqualizerBands.Select(band => band.ToBand()).ToArray();
+
+    private void RefreshSavedEqualizerCurves(string? selected)
+    {
+        var wasLoading = _isLoading;
+        _isLoading = true;
+        try
+        {
+            SavedEqualizerCurves.Clear();
+            foreach (var curve in _savedEqualizerCurves)
+            {
+                SavedEqualizerCurves.Add(curve.Name);
+            }
+
+            SelectedSavedEqualizerCurve = selected;
+        }
+        finally
+        {
+            _isLoading = wasLoading;
+        }
+    }
+
+    private static bool HasSameBands(QcyEqualizerState? state, IReadOnlyList<QcyEqualizerBand> bands) =>
+        state is not null && state.Bands.SequenceEqual(bands.Select(QcyN65Equalizer.Clamp));
+
+    private static List<SavedEqualizerBand> ToSavedBands(IEnumerable<QcyEqualizerBand> bands) =>
+        bands.Select(band => new SavedEqualizerBand
+        {
+            Frequency = band.Frequency,
+            Gain = band.Gain,
+            Q = band.Q,
+            Type = band.Type,
+        }).ToList();
+
+    private static List<QcyEqualizerBand> FromSavedBands(IEnumerable<SavedEqualizerBand> bands) =>
+        bands.Select(band => QcyN65Equalizer.Clamp(new QcyEqualizerBand(band.Frequency, band.Gain, band.Q, band.Type)))
+            .Take(QcyN65Equalizer.MaximumBands)
+            .ToList();
 
     private void PersistEqualizerBand()
     {
@@ -1095,6 +1585,20 @@ public partial class MainPageViewModel : ObservableObject
         }
     }
 
+    private async Task SendCustomEqualizerAfterDelayAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(300, cancellationToken);
+            await RunDeviceActionAsync(
+                client => client.SetN65EqualizerAsync(GetCustomEqualizerBands(), cancellationToken),
+                UiText.T("Custom equalizer confirmed by the earbuds"));
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
     private async Task SendPromptVolumeAfterDelayAsync(double value, CancellationToken cancellationToken)
     {
         try
@@ -1122,7 +1626,7 @@ public partial class MainPageViewModel : ObservableObject
 
             try
             {
-                ConnectionStatus = UiText.T("Connecting to the QCY A001 service");
+                ConnectionStatus = UiText.T("Connecting to the QCY control service");
                 _connection = await _bluetoothTransport.ConnectAsync(candidate);
                 ConnectionStatus = UiText.T("Reading settings and battery");
                 _deviceClient = await QcyDeviceClient.CreateAsync(_connection, model);
@@ -1147,6 +1651,7 @@ public partial class MainPageViewModel : ObservableObject
     {
         _model = model;
         ModelName = model.ShortName;
+        IsN65Model = model == QcyDeviceModel.N65;
         var wasSynchronizing = _isSynchronizingDevice;
         _isSynchronizingDevice = true;
         try
@@ -1231,6 +1736,14 @@ public partial class MainPageViewModel : ObservableObject
 
     private void RememberDevice(BluetoothDeviceInfo device)
     {
+        if (_knownVendorId is { } previous &&
+            QcyDeviceModel.FromVendorId(previous) != QcyDeviceModel.FromVendorId(device.VendorId))
+        {
+            // Do not try the previous model's addresses while expecting this one.
+            _knownControlAddress = null;
+            _knownOtherAddress = null;
+        }
+
         _knownVendorId = device.VendorId;
         if (device.BluetoothAddress != 0)
         {
@@ -1246,6 +1759,7 @@ public partial class MainPageViewModel : ObservableObject
         _promptVolumeDebounce?.Cancel();
         _balanceDebounce?.Cancel();
         _noiseLevelDebounce?.Cancel();
+        _customEqualizerDebounce?.Cancel();
         _noiseControlCancellation?.Cancel();
         _pendingNoiseControl = null;
         if (_deviceClient is not null)
@@ -1313,6 +1827,15 @@ public partial class MainPageViewModel : ObservableObject
             SleepModeEnabled = profile.SleepModeEnabled;
             AutoApplyEnabled = profile.AutoApplyEnabled;
             PromptVolume = profile.PromptVolume;
+            DynamicEqualizerEnabled = profile.DynamicEqualizerEnabled;
+            _savedEqualizerCurves = profile.N65EqualizerCurves;
+            RefreshSavedEqualizerCurves(null);
+            var customBands = FromSavedBands(profile.N65CustomBands);
+            LoadCustomEqualizerBands(customBands.Count > 0 ? customBands : QcyN65Equalizer.FactoryTuning.Bands);
+            foreach (var gesture in N65Gestures)
+            {
+                gesture.Action = profile.N65Gestures.GetValueOrDefault(gesture.Name);
+            }
             EqBand1 = profile.EqBands.ElementAtOrDefault(0);
             EqBand2 = profile.EqBands.ElementAtOrDefault(1);
             EqBand3 = profile.EqBands.ElementAtOrDefault(2);
@@ -1390,6 +1913,12 @@ public partial class MainPageViewModel : ObservableObject
         SleepModeEnabled = SleepModeEnabled,
         AutoApplyEnabled = AutoApplyEnabled,
         PromptVolume = PromptVolume,
+        DynamicEqualizerEnabled = DynamicEqualizerEnabled,
+        N65CustomBands = ToSavedBands(GetCustomEqualizerBands()),
+        N65EqualizerCurves = _savedEqualizerCurves,
+        N65Gestures = N65Gestures
+            .Where(gesture => gesture.Action is not null)
+            .ToDictionary(gesture => gesture.Name, gesture => gesture.Action!),
         EqBands = GetEqualizerBands(),
         LeftDoubleTap = LeftDoubleTap,
         RightDoubleTap = RightDoubleTap,
@@ -1458,9 +1987,11 @@ public partial class MainPageViewModel : ObservableObject
     {
         var state = QcyNoiseControlState.Create(
             ToNoiseMode(mode),
-            NoiseCancellationModeIds.GetValueOrDefault(
-                cancellationMode,
-                QcyNoiseCancellationMode.Adaptive));
+            IsN65Model // It has a single cancellation mode, reported as adaptive.
+                ? QcyNoiseCancellationMode.Adaptive
+                : NoiseCancellationModeIds.GetValueOrDefault(
+                    cancellationMode,
+                    QcyNoiseCancellationMode.Adaptive));
         return _model.SupportsNoiseLevels ? state.WithLevel((byte)Math.Round(level)) : state;
     }
 

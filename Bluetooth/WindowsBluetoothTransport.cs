@@ -43,8 +43,13 @@ public sealed class WindowsBluetoothTransport : IBluetoothTransport
         CancellationToken cancellationToken = default)
     {
         var devices = new List<BluetoothDeviceInfo>();
-        var serviceSelector = GattDeviceService.GetDeviceSelectorFromUuid(QcyUuids.MainService);
-        var knownServices = await DeviceInformation.FindAllAsync(serviceSelector);
+        var knownServices = new List<DeviceInformation>();
+        foreach (var serviceUuid in new[] { QcyUuids.MainService, QcyUuids.JieliService })
+        {
+            var serviceSelector = GattDeviceService.GetDeviceSelectorFromUuid(serviceUuid);
+            knownServices.AddRange(await DeviceInformation.FindAllAsync(serviceSelector));
+        }
+
         foreach (var knownService in knownServices)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -139,8 +144,7 @@ public sealed class WindowsBluetoothTransport : IBluetoothTransport
                 var name = eventArgs.Advertisement.LocalName;
                 if (string.IsNullOrWhiteSpace(name))
                 {
-                    name = QcyDeviceModel.FromVendorId(advertisement.VendorId)?.Name
-                        ?? $"QCY device ({advertisement.VendorId})";
+                    name = QcyUuids.ModelName(advertisement.VendorId);
                 }
 
                 var info = new BluetoothDeviceInfo(
@@ -252,9 +256,18 @@ public sealed class WindowsBluetoothTransport : IBluetoothTransport
                     BluetoothCacheMode.Uncached);
                 cancellationToken.ThrowIfCancellationRequested();
 
+                if (services.Status == GattCommunicationStatus.Success && services.Services.Count == 0)
+                {
+                    // The MeloBuds N65 exposes the QCY protocol on service A002 instead.
+                    services = await bluetoothDevice.GetGattServicesForUuidAsync(
+                        QcyUuids.JieliService,
+                        BluetoothCacheMode.Uncached);
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
                 if (services.Status != GattCommunicationStatus.Success || services.Services.Count == 0)
                 {
-                    diagnostics.Add($"{QcyAdvertisement.FormatAddress(address)}: A001 service not found ({services.Status})");
+                    diagnostics.Add($"{QcyAdvertisement.FormatAddress(address)}: A001/A002 service not found ({services.Status})");
                     bluetoothDevice.Dispose();
                     bluetoothDevice = null;
                     continue;
@@ -293,13 +306,7 @@ public sealed class WindowsBluetoothTransport : IBluetoothTransport
     }
 
     private static bool LooksLikeSupportedModel(string? name) =>
-        LooksLikeN70(name) || LooksLikeMeloBudsPro(name);
-
-    private static bool LooksLikeN70(string? name) =>
-        !string.IsNullOrWhiteSpace(name) &&
-        name.Contains("N70", StringComparison.OrdinalIgnoreCase) &&
-        (name.Contains("QCY", StringComparison.OrdinalIgnoreCase) ||
-            name.Contains("MeloBuds", StringComparison.OrdinalIgnoreCase));
+        QcyDeviceModel.VendorIdFromName(name) is not null || LooksLikeMeloBudsPro(name);
 
     // Exact match: "MeloBuds Pro Plus" and "MeloBuds Pro+" are different products.
     private static bool LooksLikeMeloBudsPro(string? name) =>
@@ -326,7 +333,7 @@ public sealed class WindowsBluetoothTransport : IBluetoothTransport
             bluetoothDevice.BluetoothAddress,
             null,
             null,
-            LooksLikeN70(name) ? QcyUuids.N70BlackVendorId : (ushort)0,
+            QcyDeviceModel.VendorIdFromName(name) ?? 0,
             short.MinValue,
             0,
             0,
