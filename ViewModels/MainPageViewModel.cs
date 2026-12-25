@@ -377,7 +377,7 @@ public partial class MainPageViewModel : ObservableObject
             if (target is null)
             {
                 DiscoveryStatus = UiText.T("The earbuds were not cached; scanning for BLE advertisements…");
-                ConnectionStatus = UiText.T("Looking for the control channel advertisement");
+                ConnectionStatus = UiText.T("Looking for the control channel");
                 var advertisedDevices = await _bluetoothTransport.ScanForQcyDevicesAsync(TimeSpan.FromSeconds(12));
                 var supportedDevices = advertisedDevices
                     .Where(device => QcyUuids.IsSupported(device.VendorId))

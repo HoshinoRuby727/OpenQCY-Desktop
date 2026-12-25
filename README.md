@@ -4,7 +4,7 @@ Control QCY earbuds from Windows: noise cancellation, equalizer, touch gestures,
 
 [Leia em português](README.pt-BR.md) · [License: MIT](LICENSE)
 
-![OpenQCY Desktop with a MeloBuds N70](docs/screenshots/main.png)
+![The Overview page of OpenQCY Desktop, searching for earbuds](docs/screenshots/overview.png)
 
 ## About this fork
 
@@ -13,6 +13,7 @@ This is a fork of [GiorgioRafael/OpenQCY-Desktop](https://github.com/GiorgioRafa
 The original project and its N70 research are the work of GiorgioRafael. This fork adds:
 
 - support for the QCY MeloBuds Pro
+- support for the MeloBuds N65, N30 and N60, merged from pull requests [#6](https://github.com/GiorgioRafael/OpenQCY-Desktop/pull/6), [#7](https://github.com/GiorgioRafael/OpenQCY-Desktop/pull/7) and [#9](https://github.com/GiorgioRafael/OpenQCY-Desktop/pull/9) to the original project
 - an interface in English and Portuguese that follows the Windows language
 - a first connection that keeps the settings already on your earbuds instead of replacing them
 
@@ -21,28 +22,37 @@ The original project and its N70 research are the work of GiorgioRafael. This fo
 | Model | Vendor ID | Status |
 | --- | --- | --- |
 | QCY MeloBuds N70 | `23872`, `23877` | Validated on hardware by the original project, firmware 3.0.13 |
+| QCY MeloBuds N65 | `32894` | Validated on hardware by its contributor, firmware 2.0.13 |
+| QCY MeloBuds N30 | `32881`, `32883` | Validated on hardware by its contributor, firmware 2.0.0.3 |
+| QCY MeloBuds N60 | `23874`, `23879` | **Experimental.** Uses the N70 commands, based on a public catalog. Needs more hardware testing |
 | QCY MeloBuds Pro | `19786` | **Experimental.** Discovery and connection work on real hardware. Changing settings has not been verified yet |
+
+The N65, N30 and N60 code was adapted when it was merged into this fork, and the result has only been tested with simulated earbuds. If you own one of them, fixes and test results are welcome in a pull request.
 
 QCY sells a second product called "MeloBuds Pro" with vendor ID `36978`. It uses different commands and is **not** supported. The app checks the vendor ID, so it will not connect to it by mistake.
 
 ## Features
 
-| | N70 | MeloBuds Pro |
-| --- | :---: | :---: |
-| Battery for each earbud and the case | ✓ | ✓ |
-| Noise cancellation scenes and transparency | ✓ | ✓ |
-| Adjustable noise control strength | | ✓ |
-| Ten-band equalizer | ✓ | ✓ |
-| Equalizer presets | Depends on firmware | ✓ |
-| Channel balance | | ✓ |
-| Touch gestures | ✓ | ✓ |
-| LDAC, multipoint, game mode, sleep mode | ✓ | ✓ |
-| Automatic power off | ✓ | ✓ |
-| Find my earbuds | | ✓ |
+| | N70, N60 | N65 | N30 | MeloBuds Pro |
+| --- | :---: | :---: | :---: | :---: |
+| Battery for each earbud and the case | ✓ | ✓ | ✓ | ✓ |
+| Noise cancellation and transparency | ✓ | ✓ | ✓ | ✓ |
+| Noise cancellation scenes | ✓ | | ✓ | ✓ |
+| Adjustable noise control strength | | | | ✓ |
+| Custom equalizer | Ten bands | Parametric, with saved curves | Ten bands | Ten bands |
+| Equalizer presets | Depends on firmware | ✓ | | ✓ |
+| Dynamic equalizer | | ✓ | | |
+| Channel balance | | ✓ | | ✓ |
+| Touch gestures | ✓ | ✓ | | ✓ |
+| LDAC and game mode | ✓ | ✓ | ✓ | ✓ |
+| Multipoint, sleep mode, automatic power off | ✓ | | ✓ | ✓ |
+| Find my earbuds | | | | ✓ |
 
-Wear detection, wind reduction and prompt volume work when the earbuds report support for them. The gestures shown are the ones your earbuds report.
+Except on the N65, wear detection, wind reduction and prompt volume work when the earbuds support them.
 
-The app also lives in the notification area, can start with Windows, and can reapply your profile when the earbuds reconnect.
+The app also lives in the notification area and can start with Windows.
+
+It can also reapply your profile when the earbuds reconnect. This is off by default, and updating from an older version turns it off once. Automatic reapply never sends settings that restart the earbuds' connection, such as LDAC and multipoint, because doing so could trap some models in a restart loop.
 
 ## Install
 
@@ -81,10 +91,15 @@ dotnet test tests/OpenQCY.Desktop.Tests.csproj -c Release
 dotnet run --project Diagnostics/OpenQCY.Probe
 ```
 
-The probe prints what your earbuds report and changes nothing unless you pass `--disable-wear-detection`. Its output is useful in bug reports, but remove any Bluetooth addresses first.
+The probe prints what your earbuds report. It only reads, except with these two options:
+
+- `--disable-wear-detection` turns wear detection off.
+- `--n65-write-test` changes N65 settings to test them, then restores them.
+
+If your earbuds are not found, `--raw` lists the Bluetooth advertisements nearby. The app also records errors in `%LOCALAPPDATA%\OpenQCY Desktop\diagnostics.log`. Both are useful in bug reports, but remove Bluetooth addresses and device names first.
 
 - [Architecture](docs/architecture.md)
-- [Protocol research](docs/protocol-research.md)
+- [Protocol research](docs/protocol-research.md) and [N65 protocol research](docs/n65-protocol-research.md)
 - [Contributing](CONTRIBUTING.md)
 - [Releasing](docs/releasing.md)
 
@@ -97,6 +112,9 @@ Everything stays on your PC. There is no telemetry, and firmware updates are out
 ## Credits
 
 - [GiorgioRafael](https://github.com/GiorgioRafael), author of the original project
+- [MatheusFerreiraS](https://github.com/MatheusFerreiraS), for N65 support
+- [edgarscn](https://github.com/edgarscn), for N30 support
+- [K1at3s](https://github.com/K1at3s), for N60 support
 - [HttpKiwi/OpenQCY](https://github.com/HttpKiwi/OpenQCY) and [hui1601/Quicky](https://github.com/hui1601/Quicky), for public protocol information
 
 This is an independent community project. It is not affiliated with or endorsed by QCY or Dongguan Hele Electronics Co., Ltd. QCY and MeloBuds are trademarks of their respective owners.
