@@ -21,6 +21,8 @@ public sealed class QcyDeviceClient : IAsyncDisposable
     // Framing and dialect are separate: other Jieli models keep the standard commands.
     private readonly bool _isJieli;
     private readonly bool _isN65;
+    private readonly bool _isN30;
+    private readonly JieliRcspParser _n30Parser = new();
     private readonly Guid _commandUuid;
     private readonly Guid _notificationUuid;
     private byte _sequence;
@@ -31,8 +33,9 @@ public sealed class QcyDeviceClient : IAsyncDisposable
     {
         _connection = connection;
         Model = model;
-        _isJieli = connection.ServiceUuid == QcyUuids.JieliService;
+        _isJieli = connection.ServiceUuid == QcyUuids.JieliService || connection.ServiceUuid == QcyUuids.SppService;
         _isN65 = model == QcyDeviceModel.N65;
+        _isN30 = _isJieli && model == QcyDeviceModel.N30;
         _commandUuid = _isJieli ? QcyUuids.JieliCommand : QcyUuids.Command;
         _notificationUuid = _isJieli ? QcyUuids.JieliNotification : QcyUuids.Notification;
         State = new QcyDeviceState
@@ -95,6 +98,11 @@ public sealed class QcyDeviceClient : IAsyncDisposable
         }
 
         await ReadDirectCharacteristicsAsync(cancellationToken);
+        if (_isN30)
+        {
+            await SendN30NativeAsync(sequence => JieliRcspPacket.PackTargetInfo(sequence, 0x20), cancellationToken);
+        }
+
         await QueryAsync(0x2C, cancellationToken);
         if (State.WearDetectionProtocol == QcyWearDetectionProtocol.Unknown)
         {
@@ -392,6 +400,13 @@ public sealed class QcyDeviceClient : IAsyncDisposable
 
     public async Task RefreshBatteryAsync(CancellationToken cancellationToken = default)
     {
+        if (_isN30)
+        {
+            await SendN30NativeAsync(sequence => JieliRcspPacket.PackAdvGet(sequence, 1), cancellationToken);
+            await QueryAsync(0x2F, cancellationToken);
+            return;
+        }
+
         var battery = await TryReadAsync(QcyUuids.Battery, cancellationToken);
         if (battery is { Length: >= 2 })
         {
@@ -400,6 +415,29 @@ public sealed class QcyDeviceClient : IAsyncDisposable
         }
 
         await QueryAsync(0x2F, cancellationToken);
+    }
+
+    /// <summary>
+    /// Native Jieli requests answer with attributes instead of a QCY opcode, so nothing waits for them;
+    /// the reply updates the state when it arrives.
+    /// </summary>
+    private async Task SendN30NativeAsync(Func<byte, byte[]> pack, CancellationToken cancellationToken)
+    {
+        byte[] frame;
+        lock (_stateLock)
+        {
+            frame = pack(_sequence++);
+        }
+
+        try
+        {
+            Trace($"tx {Convert.ToHexString(frame)}");
+            await _connection.WriteAsync(_commandUuid, frame, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            Trace($"native request failed: {exception.Message}");
+        }
     }
 
     private async Task ReadKeyFunctionsAsync(CancellationToken cancellationToken)
@@ -447,7 +485,7 @@ public sealed class QcyDeviceClient : IAsyncDisposable
     {
         if (_isJieli)
         {
-            // The N65 acknowledges a write without echoing the value, so read it back.
+            // Jieli models acknowledge a write without echoing the value, so read it back.
             if (await SendAndAwaitAsync(opcode, packet, cancellationToken, acceptAcknowledgement: true) is null ||
                 await QueryAsync(opcode, cancellationToken) is null)
             {
@@ -638,6 +676,12 @@ public sealed class QcyDeviceClient : IAsyncDisposable
             return;
         }
 
+        if (_isN30)
+        {
+            HandleN30Frames(eventArgs.Value);
+            return;
+        }
+
         foreach (var message in QcyJieliFrame.Parse(eventArgs.Value))
         {
             foreach (var command in message.Commands)
@@ -647,15 +691,56 @@ public sealed class QcyDeviceClient : IAsyncDisposable
 
             if (message.IsResponse)
             {
-                TaskCompletionSource<byte>? acknowledgement;
-                lock (_stateLock)
-                {
-                    _pendingAcknowledgements.TryGetValue(message.Sequence, out acknowledgement);
-                }
-
-                acknowledgement?.TrySetResult(message.Status ?? 0);
+                Acknowledge(message.Sequence, message.Status ?? 0);
             }
         }
+    }
+
+    // RFCOMM is a byte stream, so frames may arrive split or joined and need a stateful parser.
+    private void HandleN30Frames(byte[] value)
+    {
+        foreach (var frame in _n30Parser.Feed(value))
+        {
+            if (frame.IsCommand && frame.WantsAnswer)
+            {
+                _ = AnswerAsync(frame);
+            }
+
+            foreach (var command in JieliRcspPacket.ExtractCommands(frame))
+            {
+                DispatchCommand(command);
+            }
+
+            if (!frame.IsCommand)
+            {
+                Acknowledge(frame.Sn, frame.Status);
+            }
+        }
+    }
+
+    private async Task AnswerAsync(JieliRcspFrame frame)
+    {
+        try
+        {
+            var answer = JieliRcspPacket.PackAnswer(frame.Opcode, frame.Sn);
+            Trace($"tx answer {Convert.ToHexString(answer)}");
+            await _connection.WriteAsync(_commandUuid, answer);
+        }
+        catch (Exception exception)
+        {
+            Trace($"answer failed: {exception.Message}");
+        }
+    }
+
+    private void Acknowledge(byte sequence, byte status)
+    {
+        TaskCompletionSource<byte>? acknowledgement;
+        lock (_stateLock)
+        {
+            _pendingAcknowledgements.TryGetValue(sequence, out acknowledgement);
+        }
+
+        acknowledgement?.TrySetResult(status);
     }
 
     private void DispatchCommand(QcyCommand command)
@@ -836,7 +921,9 @@ public sealed class QcyDeviceClient : IAsyncDisposable
     private static string FormatVersion(ReadOnlySpan<byte> value) =>
         value.Length >= 6
             ? $"L {value[0]}.{value[1]}.{value[2]} · R {value[3]}.{value[4]}.{value[5]}"
-            : $"{value[0]}.{value[1]}.{value[2]}";
+            : value.Length >= 4
+                ? $"{value[0]}.{value[1]}.{value[2]}.{value[3]}"
+                : $"{value[0]}.{value[1]}.{value[2]}";
 
     private static string ShortUuid(Guid uuid) => uuid.ToString("D")[4..8];
 }

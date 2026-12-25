@@ -67,7 +67,13 @@ public sealed record QcyDeviceModel(
         SupportsBalance: true,
         SupportsFindEarbuds: false);
 
-    public static IReadOnlyList<QcyDeviceModel> All { get; } = [N70, MeloBudsPro, N65];
+    /// <summary>
+    /// The N30 also uses Jieli framing, but over classic RFCOMM or BLE and with the N70 commands inside.
+    /// No way to select its presets is known, so only the custom curve is offered.
+    /// </summary>
+    public static readonly QcyDeviceModel N30 = N70 with { Name = "QCY MeloBuds N30", ShortName = "N30" };
+
+    public static IReadOnlyList<QcyDeviceModel> All { get; } = [N70, MeloBudsPro, N65, N30];
 
     /// <summary>
     /// Vendor ID for a device that is known only by name, or null when the name is not conclusive.
@@ -82,6 +88,7 @@ public sealed record QcyDeviceModel(
 
         return Has("N70") ? QcyUuids.N70BlackVendorId
             : Has("N65") ? QcyUuids.N65VendorId
+            : Has("N30") || Has("HT16") ? QcyUuids.N30VendorId
             : null;
 
         bool Has(string part) => name.Contains(part, StringComparison.OrdinalIgnoreCase);
@@ -96,6 +103,7 @@ public sealed record QcyDeviceModel(
         QcyUuids.N70BlackVendorId or QcyUuids.N70AlternateVendorId => N70,
         QcyUuids.MeloBudsProVendorId => MeloBudsPro,
         QcyUuids.N65VendorId => N65,
+        QcyUuids.N30VendorId or QcyUuids.N30AlternateVendorId => N30,
         _ => null,
     };
 }

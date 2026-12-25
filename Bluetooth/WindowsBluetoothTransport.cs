@@ -4,6 +4,7 @@ using Windows.Devices.Enumeration;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.Advertisement;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
+using Windows.Devices.Bluetooth.Rfcomm;
 using Windows.Storage.Streams;
 
 namespace OpenQCY_Desktop.Bluetooth;
@@ -43,6 +44,8 @@ public sealed class WindowsBluetoothTransport : IBluetoothTransport
         CancellationToken cancellationToken = default)
     {
         var devices = new List<BluetoothDeviceInfo>();
+        devices.AddRange(await FindPairedN30DevicesAsync(cancellationToken));
+
         var knownServices = new List<DeviceInformation>();
         foreach (var serviceUuid in new[] { QcyUuids.MainService, QcyUuids.JieliService })
         {
@@ -237,6 +240,18 @@ public sealed class WindowsBluetoothTransport : IBluetoothTransport
             .ToArray();
 
         var diagnostics = new List<string>();
+        if (QcyUuids.IsN30(device.VendorId))
+        {
+            // Only the N30 is known to speak this protocol on its serial port, so no other model is probed.
+            foreach (var address in candidates)
+            {
+                if (await TryConnectRfcommAsync(address, diagnostics, cancellationToken) is { } connection)
+                {
+                    return connection;
+                }
+            }
+        }
+
         foreach (var address in candidates)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -258,7 +273,7 @@ public sealed class WindowsBluetoothTransport : IBluetoothTransport
 
                 if (services.Status == GattCommunicationStatus.Success && services.Services.Count == 0)
                 {
-                    // The MeloBuds N65 exposes the QCY protocol on service A002 instead.
+                    // Jieli-based models (N65, N30) expose the QCY protocol on service A002 instead.
                     services = await bluetoothDevice.GetGattServicesForUuidAsync(
                         QcyUuids.JieliService,
                         BluetoothCacheMode.Uncached);
@@ -295,6 +310,97 @@ public sealed class WindowsBluetoothTransport : IBluetoothTransport
             diagnostics.Count == 0
                 ? "No QCY control address was advertised."
                 : string.Join(Environment.NewLine, diagnostics));
+    }
+
+    private static async Task<IReadOnlyList<BluetoothDeviceInfo>> FindPairedN30DevicesAsync(
+        CancellationToken cancellationToken)
+    {
+        var devices = new List<BluetoothDeviceInfo>();
+        var paired = await DeviceInformation.FindAllAsync(BluetoothDevice.GetDeviceSelectorFromPairingState(true));
+        foreach (var candidate in paired)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (QcyDeviceModel.VendorIdFromName(candidate.Name) is not { } vendorId || !QcyUuids.IsN30(vendorId))
+            {
+                continue;
+            }
+
+            try
+            {
+                using var device = await BluetoothDevice.FromIdAsync(candidate.Id);
+                if (device is not null)
+                {
+                    devices.Add(new BluetoothDeviceInfo(
+                        candidate.Id,
+                        candidate.Name,
+                        device.BluetoothAddress,
+                        null,
+                        null,
+                        vendorId,
+                        short.MinValue,
+                        0,
+                        0,
+                        0,
+                        false,
+                        false,
+                        false,
+                        DateTimeOffset.UtcNow));
+                }
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                // A stale Windows entry must not hide the other candidates.
+            }
+        }
+
+        return devices;
+    }
+
+    private static async Task<IBluetoothDeviceConnection?> TryConnectRfcommAsync(
+        ulong address,
+        List<string> diagnostics,
+        CancellationToken cancellationToken)
+    {
+        var label = $"{QcyAdvertisement.FormatAddress(address)} (RFCOMM)";
+        BluetoothDevice? device = null;
+        try
+        {
+            device = await BluetoothDevice.FromBluetoothAddressAsync(address);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (device is null)
+            {
+                return null;
+            }
+
+            if (device.ConnectionStatus != BluetoothConnectionStatus.Connected)
+            {
+                diagnostics.Add($"{label}: the earbuds are not connected to Windows");
+                device.Dispose();
+                return null;
+            }
+
+            var services = (await device.GetRfcommServicesAsync(BluetoothCacheMode.Cached)).Services;
+            var serialPort = services.FirstOrDefault(service => service.ServiceId.Uuid == QcyUuids.SppService);
+            foreach (var other in services.Where(service => service != serialPort))
+            {
+                other.Dispose();
+            }
+
+            if (serialPort is null)
+            {
+                diagnostics.Add($"{label}: no serial port service");
+                device.Dispose();
+                return null;
+            }
+
+            return await RfcommBluetoothDeviceConnection.CreateAsync(device, serialPort, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            device?.Dispose();
+            diagnostics.Add($"{label}: {exception.Message}");
+            return null;
+        }
     }
 
     internal static byte[] ReadBuffer(IBuffer buffer)

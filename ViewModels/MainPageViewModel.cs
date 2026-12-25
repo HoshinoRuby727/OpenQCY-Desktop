@@ -944,10 +944,25 @@ public partial class MainPageViewModel : ObservableObject
     {
         var client = _deviceClient ?? throw new InvalidOperationException(UiText.T("The earbuds are not connected."));
         var state = client.State;
+        var failures = new List<string>();
+
+        // Models differ in what they accept: one refused setting must not block the others,
+        // but it has to be reported.
+        async Task Attempt(Func<Task> action)
+        {
+            try
+            {
+                await action();
+            }
+            catch (Exception exception) when (client.State.IsConnected && exception is not OperationCanceledException)
+            {
+                failures.Add(FriendlyError(exception));
+            }
+        }
 
         if (state.WearDetectionEnabled.HasValue && state.WearDetectionEnabled != profile.WearDetection)
         {
-            await client.SetWearDetectionAsync(profile.WearDetection);
+            await Attempt(() => client.SetWearDetectionAsync(profile.WearDetection));
         }
 
         var noiseControl = ToNoiseControl(
@@ -956,28 +971,29 @@ public partial class MainPageViewModel : ObservableObject
             profile.NoiseLevel);
         if (state.NoiseControl is not null && state.NoiseControl != noiseControl)
         {
-            await client.SetNoiseControlAsync(noiseControl);
+            await Attempt(() => client.SetNoiseControlAsync(noiseControl));
         }
 
         if (IsN65Model)
         {
-            await ApplyN65ProfileAsync(client, profile);
+            await ApplyN65ProfileAsync(client, profile, Attempt);
+            ThrowIfAny(failures);
             return;
         }
 
         if (state.GameModeEnabled.HasValue && state.GameModeEnabled != profile.GameModeEnabled)
         {
-            await client.SetGameModeAsync(profile.GameModeEnabled);
+            await Attempt(() => client.SetGameModeAsync(profile.GameModeEnabled));
         }
 
         if (state.SleepModeEnabled.HasValue && state.SleepModeEnabled != profile.SleepModeEnabled)
         {
-            await client.SetSleepModeAsync(profile.SleepModeEnabled);
+            await Attempt(() => client.SetSleepModeAsync(profile.SleepModeEnabled));
         }
 
         if (state.WindDetectionEnabled.HasValue && state.WindDetectionEnabled != profile.WindReductionEnabled)
         {
-            await client.SetWindDetectionAsync(profile.WindReductionEnabled);
+            await Attempt(() => client.SetWindDetectionAsync(profile.WindReductionEnabled));
         }
 
         if (state.PromptVolume.HasValue)
@@ -985,7 +1001,7 @@ public partial class MainPageViewModel : ObservableObject
             var currentPercentage = state.PromptVolume.Value * 100d / state.PromptVolumeMaximum;
             if (Math.Abs(currentPercentage - profile.PromptVolume) >= 1)
             {
-                await client.SetPromptVolumeAsync(profile.PromptVolume);
+                await Attempt(() => client.SetPromptVolumeAsync(profile.PromptVolume));
             }
         }
 
@@ -993,24 +1009,24 @@ public partial class MainPageViewModel : ObservableObject
         if (state.AutoPowerOffMinutes.HasValue &&
             FromAutoPowerOffMinutes(state.AutoPowerOffMinutes.Value) != profile.DisconnectTimeout)
         {
-            await client.SetAutoPowerOffAsync(autoPowerOff);
+            await Attempt(() => client.SetAutoPowerOffAsync(autoPowerOff));
         }
 
         var balance = (byte)Math.Round(profile.Balance);
         if (state.Balance.HasValue && state.Balance != balance)
         {
-            await client.SetBalanceAsync(balance);
+            await Attempt(() => client.SetBalanceAsync(balance));
         }
 
         if (profile.SelectedEqualizerPreset == "Custom" && EqualizerSupported)
         {
-            await client.SetCustomEqualizerAsync(profile.EqBands);
+            await Attempt(() => client.SetCustomEqualizerAsync(profile.EqBands));
         }
         else if (EqualizerPresetsSupported &&
             _model.EqualizerPresets.TryGetValue(profile.SelectedEqualizerPreset, out var preset) &&
             state.EqualizerPreset != preset)
         {
-            await client.SetEqualizerPresetAsync(preset);
+            await Attempt(() => client.SetEqualizerPresetAsync(preset));
         }
 
         if (KeyFunctionsSupported && state.KeyFunctions.Count > 0)
@@ -1018,24 +1034,37 @@ public partial class MainPageViewModel : ObservableObject
             var mappings = BuildKeyFunctionMap(profile, state.KeyFunctions);
             if (mappings.Any(pair => state.KeyFunctions[pair.Key] != pair.Value))
             {
-                await client.SetKeyFunctionsAsync(mappings);
+                await Attempt(() => client.SetKeyFunctionsAsync(mappings));
             }
         }
 
         // These two settings can restart the Bluetooth link, so they are deliberately last.
         if (state.LdacEnabled.HasValue && state.LdacEnabled != profile.LdacEnabled)
         {
-            await client.SetLdacAsync(profile.LdacEnabled);
+            await Attempt(() => client.SetLdacAsync(profile.LdacEnabled));
         }
 
         if (client.State.IsConnected && state.MultipointEnabled.HasValue &&
             state.MultipointEnabled != profile.MultipointEnabled)
         {
-            await client.SetMultipointAsync(profile.MultipointEnabled);
+            await Attempt(() => client.SetMultipointAsync(profile.MultipointEnabled));
+        }
+
+        ThrowIfAny(failures);
+    }
+
+    private static void ThrowIfAny(List<string> failures)
+    {
+        if (failures.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(" ", failures));
         }
     }
 
-    private async Task ApplyN65ProfileAsync(QcyDeviceClient client, DeviceProfile profile)
+    private async Task ApplyN65ProfileAsync(
+        QcyDeviceClient client,
+        DeviceProfile profile,
+        Func<Func<Task>, Task> attempt)
     {
         var state = client.State;
         if (profile.SelectedEqualizerPreset == "Custom")
@@ -1044,13 +1073,13 @@ public partial class MainPageViewModel : ObservableObject
             if (desired.Count > 0 &&
                 (state.EqualizerPreset != QcyN65Equalizer.CustomPreset || !HasSameBands(state.Equalizer, desired)))
             {
-                await client.SetN65EqualizerAsync(desired);
+                await attempt(() => client.SetN65EqualizerAsync(desired));
             }
         }
         else if (_model.EqualizerPresets.TryGetValue(profile.SelectedEqualizerPreset, out var preset) &&
             state.EqualizerPreset != preset)
         {
-            await client.SetEqualizerPresetAsync(preset);
+            await attempt(() => client.SetEqualizerPresetAsync(preset));
         }
 
         // A preset change turns dynamic EQ off on the earbuds, so it is applied afterwards.
@@ -1058,13 +1087,13 @@ public partial class MainPageViewModel : ObservableObject
         if (profile.SelectedEqualizerPreset != "Custom" && state.DynamicEqualizerEnabled.HasValue &&
             state.DynamicEqualizerEnabled != profile.DynamicEqualizerEnabled)
         {
-            await client.SetDynamicEqualizerAsync(profile.DynamicEqualizerEnabled);
+            await attempt(() => client.SetDynamicEqualizerAsync(profile.DynamicEqualizerEnabled));
         }
 
         var balance = (byte)Math.Clamp(Math.Round(profile.Balance), 0, 100);
         if (state.Balance.HasValue && state.Balance != balance)
         {
-            await client.SetBalanceAsync(balance);
+            await attempt(() => client.SetBalanceAsync(balance));
         }
 
         foreach (var gesture in N65Gestures)
@@ -1074,7 +1103,7 @@ public partial class MainPageViewModel : ObservableObject
                 state.KeyFunctions.TryGetValue(gesture.Gesture, out var current) &&
                 current != function)
             {
-                await client.SetN65KeyFunctionAsync(gesture.Gesture, function);
+                await attempt(() => client.SetN65KeyFunctionAsync(gesture.Gesture, function));
             }
         }
 
@@ -1082,11 +1111,11 @@ public partial class MainPageViewModel : ObservableObject
         // The other one is applied after the reconnection.
         if (state.LdacEnabled.HasValue && state.LdacEnabled != profile.LdacEnabled)
         {
-            await client.SetLdacAsync(profile.LdacEnabled);
+            await attempt(() => client.SetLdacAsync(profile.LdacEnabled));
         }
         else if (state.GameModeEnabled.HasValue && state.GameModeEnabled != profile.GameModeEnabled)
         {
-            await client.SetGameModeAsync(profile.GameModeEnabled);
+            await attempt(() => client.SetGameModeAsync(profile.GameModeEnabled));
         }
     }
 
