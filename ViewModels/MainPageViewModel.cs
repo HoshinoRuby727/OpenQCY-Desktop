@@ -24,16 +24,6 @@ public partial class MainPageViewModel : ObservableObject
             ["Noise control"] = 8,
         };
 
-    private static readonly IReadOnlyDictionary<string, QcyNoiseCancellationMode> NoiseCancellationModeIds =
-        new Dictionary<string, QcyNoiseCancellationMode>(StringComparer.Ordinal)
-        {
-            ["Adaptive"] = QcyNoiseCancellationMode.Adaptive,
-            ["Indoor"] = QcyNoiseCancellationMode.Indoor,
-            ["Commuting"] = QcyNoiseCancellationMode.Commuting,
-            ["Noisy environment"] = QcyNoiseCancellationMode.Noisy,
-            ["Anti-wind"] = QcyNoiseCancellationMode.AntiWind,
-        };
-
     private readonly ProfileStore _profileStore = new();
     private readonly WindowsStartupService _windowsStartupService = new();
     private readonly IBluetoothTransport _bluetoothTransport = new WindowsBluetoothTransport();
@@ -73,7 +63,7 @@ public partial class MainPageViewModel : ObservableObject
     }
 
     public IReadOnlyList<string> NoiseModes { get; } = ["Noise cancellation", "Transparency", "Normal"];
-    public IReadOnlyList<string> NoiseCancellationModes { get; } = [.. NoiseCancellationModeIds.Keys];
+    public IReadOnlyList<string> NoiseCancellationModes { get; } = [.. QcyDeviceModel.N70.CancellationModes.Keys];
     public IReadOnlyList<string> TouchActions { get; } = [.. TouchActionIds.Keys];
     public IReadOnlyList<string> DisconnectTimeouts { get; } = ["Never", "5 minutes", "15 minutes", "30 minutes", "1 hour", "90 minutes", "2 hours"];
 
@@ -169,7 +159,7 @@ public partial class MainPageViewModel : ObservableObject
     public partial bool SleepModeEnabled { get; set; }
 
     [ObservableProperty]
-    public partial bool AutoApplyEnabled { get; set; } = true;
+    public partial bool AutoApplyEnabled { get; set; }
 
     [ObservableProperty]
     public partial bool RunAtStartupEnabled { get; set; }
@@ -388,7 +378,7 @@ public partial class MainPageViewModel : ObservableObject
             {
                 DiscoveryStatus = UiText.T("The earbuds were not cached; scanning for BLE advertisements…");
                 ConnectionStatus = UiText.T("Looking for the control channel advertisement");
-                var advertisedDevices = await _bluetoothTransport.ScanForQcyDevicesAsync(TimeSpan.FromSeconds(8));
+                var advertisedDevices = await _bluetoothTransport.ScanForQcyDevicesAsync(TimeSpan.FromSeconds(12));
                 var supportedDevices = advertisedDevices
                     .Where(device => QcyUuids.IsSupported(device.VendorId))
                     .ToArray();
@@ -406,7 +396,7 @@ public partial class MainPageViewModel : ObservableObject
                 QcyDeviceModel.FromVendorId(rememberedVendor) == _model;
             var applyProfile = desiredProfile.AutoApplyEnabled && profileMatchesDevice;
             RememberDevice(target);
-            if (target.SignalStrength != short.MinValue)
+            if (target.LeftBattery > 0 || target.RightBattery > 0 || target.CaseBattery > 0)
             {
                 _isAggregateBatteryReading = false;
                 LeftBattery = target.LeftBattery;
@@ -424,7 +414,7 @@ public partial class MainPageViewModel : ObservableObject
                 SaveStatus = UiText.T("Reapplying the saved profile to the earbuds…");
                 try
                 {
-                    await ApplyProfileToDeviceAsync(desiredProfile);
+                    await ApplyProfileToDeviceAsync(desiredProfile, includeLinkRestarting: false);
                 }
                 catch (Exception exception) when (_deviceClient.State.IsConnected)
                 {
@@ -677,7 +667,7 @@ public partial class MainPageViewModel : ObservableObject
 
     partial void OnSelectedNoiseCancellationModeChanged(string value)
     {
-        if (value is null || !NoiseCancellationModeIds.ContainsKey(value) ||
+        if (value is null || !_model.CancellationModes.ContainsKey(value) ||
             _isLoading || _isSynchronizingDevice)
         {
             return;
@@ -940,7 +930,7 @@ public partial class MainPageViewModel : ObservableObject
         client => client.SetAutoPowerOffAsync(ToAutoPowerOffMinutes(value)),
         UiText.T("Automatic power off confirmed by the earbuds"));
 
-    private async Task ApplyProfileToDeviceAsync(DeviceProfile profile)
+    private async Task ApplyProfileToDeviceAsync(DeviceProfile profile, bool includeLinkRestarting = true)
     {
         var client = _deviceClient ?? throw new InvalidOperationException(UiText.T("The earbuds are not connected."));
         var state = client.State;
@@ -976,7 +966,7 @@ public partial class MainPageViewModel : ObservableObject
 
         if (IsN65Model)
         {
-            await ApplyN65ProfileAsync(client, profile, Attempt);
+            await ApplyN65ProfileAsync(client, profile, includeLinkRestarting, Attempt);
             ThrowIfAny(failures);
             return;
         }
@@ -1038,13 +1028,14 @@ public partial class MainPageViewModel : ObservableObject
             }
         }
 
-        // These two settings can restart the Bluetooth link, so they are deliberately last.
-        if (state.LdacEnabled.HasValue && state.LdacEnabled != profile.LdacEnabled)
+        // These two settings can restart the Bluetooth link, so they are deliberately last, and they are
+        // never sent on reconnection: a setting the earbuds do not keep would restart them in a loop.
+        if (includeLinkRestarting && state.LdacEnabled.HasValue && state.LdacEnabled != profile.LdacEnabled)
         {
             await Attempt(() => client.SetLdacAsync(profile.LdacEnabled));
         }
 
-        if (client.State.IsConnected && state.MultipointEnabled.HasValue &&
+        if (includeLinkRestarting && client.State.IsConnected && state.MultipointEnabled.HasValue &&
             state.MultipointEnabled != profile.MultipointEnabled)
         {
             await Attempt(() => client.SetMultipointAsync(profile.MultipointEnabled));
@@ -1064,6 +1055,7 @@ public partial class MainPageViewModel : ObservableObject
     private async Task ApplyN65ProfileAsync(
         QcyDeviceClient client,
         DeviceProfile profile,
+        bool includeLinkRestarting,
         Func<Func<Task>, Task> attempt)
     {
         var state = client.State;
@@ -1107,13 +1099,23 @@ public partial class MainPageViewModel : ObservableObject
             }
         }
 
-        // LDAC and game mode restart the N65 link, so only one of them is sent per connection.
-        // The other one is applied after the reconnection.
+        // LDAC and game mode restart the N65 link, so they are sent only on request, one per connection.
+        if (!includeLinkRestarting)
+        {
+            return;
+        }
+
+        var changesGameMode = state.GameModeEnabled.HasValue && state.GameModeEnabled != profile.GameModeEnabled;
         if (state.LdacEnabled.HasValue && state.LdacEnabled != profile.LdacEnabled)
         {
             await attempt(() => client.SetLdacAsync(profile.LdacEnabled));
+            if (changesGameMode)
+            {
+                throw new InvalidOperationException(
+                    UiText.T("LDAC was sent and restarts the earbuds. Change game mode after they reconnect."));
+            }
         }
-        else if (state.GameModeEnabled.HasValue && state.GameModeEnabled != profile.GameModeEnabled)
+        else if (changesGameMode)
         {
             await attempt(() => client.SetGameModeAsync(profile.GameModeEnabled));
         }
@@ -1667,8 +1669,9 @@ public partial class MainPageViewModel : ObservableObject
             {
                 throw;
             }
-            catch
+            catch (Exception exception)
             {
+                DiagnosticLog.Write("connection", exception.ToString());
                 await DisconnectCoreAsync(updateStatus: false);
             }
         }
@@ -1733,7 +1736,7 @@ public partial class MainPageViewModel : ObservableObject
         {
             UpdateNoiseLevel(QcyNoiseControlState.Create(
                 ToNoiseMode(SelectedNoiseMode),
-                NoiseCancellationModeIds.GetValueOrDefault(
+                _model.CancellationModes.GetValueOrDefault(
                     SelectedNoiseCancellationMode,
                     QcyNoiseCancellationMode.Adaptive)));
         }
@@ -1920,7 +1923,6 @@ public partial class MainPageViewModel : ObservableObject
 
     private DeviceProfile CreateProfile() => new()
     {
-        ProfileVersion = 4,
         KnownBluetoothAddress = _knownBluetoothAddress,
         KnownControlAddress = _knownControlAddress,
         KnownOtherAddress = _knownOtherAddress,
@@ -2018,7 +2020,7 @@ public partial class MainPageViewModel : ObservableObject
             ToNoiseMode(mode),
             IsN65Model // It has a single cancellation mode, reported as adaptive.
                 ? QcyNoiseCancellationMode.Adaptive
-                : NoiseCancellationModeIds.GetValueOrDefault(
+                : _model.CancellationModes.GetValueOrDefault(
                     cancellationMode,
                     QcyNoiseCancellationMode.Adaptive));
         return _model.SupportsNoiseLevels ? state.WithLevel((byte)Math.Round(level)) : state;
@@ -2028,7 +2030,7 @@ public partial class MainPageViewModel : ObservableObject
     {
         if (SelectedNoiseMode is null || !NoiseModes.Contains(SelectedNoiseMode, StringComparer.Ordinal) ||
             SelectedNoiseCancellationMode is null ||
-            !NoiseCancellationModeIds.ContainsKey(SelectedNoiseCancellationMode))
+            !_model.CancellationModes.ContainsKey(SelectedNoiseCancellationMode))
         {
             state = null!;
             return false;
@@ -2038,10 +2040,10 @@ public partial class MainPageViewModel : ObservableObject
         return true;
     }
 
-    private static string FromNoiseCancellationMode(QcyNoiseCancellationMode value) =>
-        NoiseCancellationModeIds.First(pair => pair.Value == value).Key;
+    private string FromNoiseCancellationMode(QcyNoiseCancellationMode value) =>
+        _model.CancellationModes.First(pair => pair.Value == value).Key;
 
-    private static string NoiseControlDisplayName(QcyNoiseControlState state) => UiText.T(
+    private string NoiseControlDisplayName(QcyNoiseControlState state) => UiText.T(
         state.Mode == QcyNoiseMode.NoiseCancellation && state.CancellationMode.HasValue
             ? FromNoiseCancellationMode(state.CancellationMode.Value)
             : FromNoiseMode(state.Mode));

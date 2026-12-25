@@ -37,6 +37,19 @@ public sealed class MeloBudsProTests
     }
 
     [TestMethod]
+    public void MergedModelsUseTheirOwnLabels()
+    {
+        Assert.AreEqual((byte)2, QcyDeviceModel.N60.EqualizerPresets["Superior quality"]);
+        Assert.IsFalse(QcyDeviceModel.N60.EqualizerPresets.ContainsKey("Soft stage"));
+        Assert.AreEqual((byte)2, QcyDeviceModel.N30.EqualizerPresets["Pop"]);
+        Assert.AreEqual(QcyNoiseCancellationMode.Indoor, QcyDeviceModel.N30.CancellationModes["Noisy environment"]);
+        foreach (var model in QcyDeviceModel.All)
+        {
+            Assert.HasCount(5, model.CancellationModes.Values.Distinct().ToArray(), model.Name);
+        }
+    }
+
+    [TestMethod]
     public void NewCommandsUseDocumentedFraming()
     {
         CollectionAssert.AreEqual(Convert.FromHexString("FF052203030000"), QcyCommands.SelectEqualizerPreset(3));

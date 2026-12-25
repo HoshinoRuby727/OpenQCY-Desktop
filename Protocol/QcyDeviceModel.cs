@@ -14,6 +14,20 @@ public sealed record QcyDeviceModel(
     bool SupportsBalance,
     bool SupportsFindEarbuds)
 {
+    private static readonly IReadOnlyDictionary<string, QcyNoiseCancellationMode> StandardCancellationModes =
+        new Dictionary<string, QcyNoiseCancellationMode>(StringComparer.Ordinal)
+        {
+            ["Adaptive"] = QcyNoiseCancellationMode.Adaptive,
+            ["Indoor"] = QcyNoiseCancellationMode.Indoor,
+            ["Commuting"] = QcyNoiseCancellationMode.Commuting,
+            ["Noisy environment"] = QcyNoiseCancellationMode.Noisy,
+            ["Anti-wind"] = QcyNoiseCancellationMode.AntiWind,
+        };
+
+    /// <summary>What each cancellation scene is called on this model.</summary>
+    public IReadOnlyDictionary<string, QcyNoiseCancellationMode> CancellationModes { get; init; } =
+        StandardCancellationModes;
+
     public static readonly QcyDeviceModel N70 = new(
         "QCY MeloBuds N70",
         "N70",
@@ -71,9 +85,31 @@ public sealed record QcyDeviceModel(
     /// The N30 also uses Jieli framing, but over classic RFCOMM or BLE and with the N70 commands inside.
     /// No way to select its presets is known, so only the custom curve is offered.
     /// </summary>
-    public static readonly QcyDeviceModel N30 = N70 with { Name = "QCY MeloBuds N30", ShortName = "N30" };
+    public static readonly QcyDeviceModel N30 = N70 with
+    {
+        Name = "QCY MeloBuds N30",
+        ShortName = "N30",
+        EqualizerPresets = MeloBudsPro.EqualizerPresets,
+        CancellationModes = new Dictionary<string, QcyNoiseCancellationMode>(StandardCancellationModes)
+        {
+            // The official catalog numbers these two scenes the other way around on the N30.
+            ["Indoor"] = QcyNoiseCancellationMode.Noisy,
+            ["Noisy environment"] = QcyNoiseCancellationMode.Indoor,
+        },
+    };
 
-    public static IReadOnlyList<QcyDeviceModel> All { get; } = [N70, MeloBudsPro, N65, N30];
+    /// <summary>The N60 shares the N70's service and commands; one preset has a different name.</summary>
+    public static readonly QcyDeviceModel N60 = N70 with
+    {
+        Name = "QCY MeloBuds N60",
+        ShortName = "N60",
+        EqualizerPresets = N70.EqualizerPresets.ToDictionary(
+            pair => pair.Key == "Soft stage" ? "Superior quality" : pair.Key,
+            pair => pair.Value,
+            StringComparer.Ordinal),
+    };
+
+    public static IReadOnlyList<QcyDeviceModel> All { get; } = [N70, MeloBudsPro, N65, N60, N30];
 
     /// <summary>
     /// Vendor ID for a device that is known only by name, or null when the name is not conclusive.
@@ -87,6 +123,7 @@ public sealed record QcyDeviceModel(
         }
 
         return Has("N70") ? QcyUuids.N70BlackVendorId
+            : Has("N60") ? QcyUuids.N60VendorId
             : Has("N65") ? QcyUuids.N65VendorId
             : Has("N30") || Has("HT16") ? QcyUuids.N30VendorId
             : null;
@@ -101,6 +138,7 @@ public sealed record QcyDeviceModel(
     public static QcyDeviceModel? FromVendorId(ushort vendorId) => vendorId switch
     {
         QcyUuids.N70BlackVendorId or QcyUuids.N70AlternateVendorId => N70,
+        QcyUuids.N60VendorId or QcyUuids.N60AlternateVendorId => N60,
         QcyUuids.MeloBudsProVendorId => MeloBudsPro,
         QcyUuids.N65VendorId => N65,
         QcyUuids.N30VendorId or QcyUuids.N30AlternateVendorId => N30,

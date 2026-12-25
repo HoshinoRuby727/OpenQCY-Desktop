@@ -24,7 +24,7 @@ public sealed class ProfileStoreMigrationTests
 
         var migrated = ProfileStore.Migrate(profile);
 
-        Assert.AreEqual(4, migrated.ProfileVersion);
+        Assert.AreEqual(5, migrated.ProfileVersion);
         Assert.AreEqual("Noise cancellation", migrated.SelectedNoiseMode);
         Assert.AreEqual("Noisy environment", migrated.SelectedNoiseCancellationMode);
         Assert.AreEqual("Custom", migrated.SelectedEqualizerPreset);
@@ -67,5 +67,26 @@ public sealed class ProfileStoreMigrationTests
         Assert.IsNotNull(restored);
         Assert.IsEmpty(restored.N65EqualizerCurves);
         Assert.IsEmpty(restored.N65CustomBands);
+    }
+
+    [TestMethod]
+    public void OlderProfileLosesAutoApplyThatCouldRebootTheDevice()
+    {
+        var profile = new DeviceProfile { ProfileVersion = 4, AutoApplyEnabled = true };
+
+        var migrated = ProfileStore.Migrate(profile);
+
+        Assert.AreEqual(5, migrated.ProfileVersion);
+        Assert.IsFalse(migrated.AutoApplyEnabled);
+    }
+
+    [TestMethod]
+    public void CurrentProfileKeepsTheUsersAutoApplyChoice()
+    {
+        var profile = new DeviceProfile { ProfileVersion = 5, AutoApplyEnabled = true };
+
+        var migrated = ProfileStore.Migrate(profile);
+
+        Assert.IsTrue(migrated.AutoApplyEnabled);
     }
 }

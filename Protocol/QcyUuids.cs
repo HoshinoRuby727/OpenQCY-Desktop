@@ -20,6 +20,8 @@ public static class QcyUuids
     public const ushort CompanyId = 0x521C;
     public const ushort N70BlackVendorId = 23872;
     public const ushort N70AlternateVendorId = 23877;
+    public const ushort N60VendorId = 23874;
+    public const ushort N60AlternateVendorId = 23879;
     public const ushort MeloBudsProVendorId = 19786;
     public const ushort N65VendorId = 32894;
     public const ushort N30VendorId = 32881;

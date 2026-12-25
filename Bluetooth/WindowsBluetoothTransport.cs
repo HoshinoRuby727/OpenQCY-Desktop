@@ -131,6 +131,30 @@ public sealed class WindowsBluetoothTransport : IBluetoothTransport
 
         void OnReceived(BluetoothLEAdvertisementWatcher _, BluetoothLEAdvertisementReceivedEventArgs eventArgs)
         {
+            // Out of the case the earbuds may advertise only their name, without the payload that carries
+            // battery and the control address. Keep them as candidates for a direct connection, but never
+            // replace a complete entry, and keep scanning in case the payload follows.
+            var localName = eventArgs.Advertisement.LocalName;
+            if (QcyDeviceModel.VendorIdFromName(localName) is { } vendorId &&
+                eventArgs.Advertisement.ManufacturerData.All(data => data.CompanyId != QcyUuids.CompanyId))
+            {
+                devices.TryAdd(eventArgs.BluetoothAddress, new BluetoothDeviceInfo(
+                    QcyAdvertisement.FormatAddress(eventArgs.BluetoothAddress),
+                    localName,
+                    eventArgs.BluetoothAddress,
+                    null,
+                    null,
+                    vendorId,
+                    eventArgs.RawSignalStrengthInDBm,
+                    0,
+                    0,
+                    0,
+                    false,
+                    false,
+                    false,
+                    eventArgs.Timestamp));
+            }
+
             foreach (var manufacturerData in eventArgs.Advertisement.ManufacturerData)
             {
                 if (manufacturerData.CompanyId != QcyUuids.CompanyId)

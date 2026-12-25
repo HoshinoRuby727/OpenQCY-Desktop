@@ -44,7 +44,7 @@ public sealed partial class UiTextTests
             .Concat(new[] { Read("MainPage.xaml"), Read("Views", "TrayFlyout.xaml") }
                 .SelectMany(xaml => XamlKey().Matches(xaml))
                 .Select(match => match.Groups[1].Value.Replace("\\'", "'")))
-            .Concat(QcyDeviceModel.All.SelectMany(model => model.EqualizerPresets.Keys))
+            .Concat(QcyDeviceModel.All.SelectMany(model => model.EqualizerPresets.Keys.Concat(model.CancellationModes.Keys)))
             .Concat(GestureAction().Matches(gestures).Select(match => match.Groups[1].Value))
             .Concat(GestureTitle().Matches(viewModel).Select(match => match.Groups[1].Value)
                 .SelectMany(title => new[] { title, $"{title} · left", $"{title} · right" }))

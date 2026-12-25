@@ -96,6 +96,32 @@ public sealed class QcyPacketTests
     }
 
     [TestMethod]
+    [DataRow((int)QcyUuids.N60VendorId, "QCY MeloBuds N60")]
+    [DataRow((int)QcyUuids.N60AlternateVendorId, "QCY MeloBuds N60")]
+    [DataRow((int)QcyUuids.N70BlackVendorId, "QCY MeloBuds N70")]
+    [DataRow((int)QcyUuids.N70AlternateVendorId, "QCY MeloBuds N70")]
+    public void SupportedModelsAreRecognizedByVendorId(int vendorId, string displayName)
+    {
+        Assert.IsTrue(QcyUuids.IsSupported((ushort)vendorId));
+        Assert.AreEqual(displayName, QcyUuids.ModelName((ushort)vendorId));
+        Assert.IsFalse(QcyUuids.IsSupported(0x1234));
+    }
+
+    [TestMethod]
+    [DataRow("QCY MeloBuds N60", true)]
+    [DataRow("MeloBuds N70", true)]
+    [DataRow("QCY MeloBuds N65", true)]
+    [DataRow("QCY HT16 MeloBuds ", true)]
+    [DataRow("QCY MeloBuds Pro", false)]
+    [DataRow("QCY Speaker", false)]
+    [DataRow("Galaxy Buds", false)]
+    [DataRow("", false)]
+    public void OnlyKnownModelsAreRecognizedByName(string name, bool expected)
+    {
+        Assert.AreEqual(expected, QcyDeviceModel.VendorIdFromName(name) is not null);
+    }
+
+    [TestMethod]
     public void PromptVolumeUsesRawDeviceScale()
     {
         CollectionAssert.AreEqual(

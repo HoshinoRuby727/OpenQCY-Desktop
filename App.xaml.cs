@@ -17,9 +17,9 @@ public partial class App : Application
     public App()
     {
         UnhandledException += (_, eventArgs) =>
-            CrashLog.Write("interface", eventArgs.Exception?.ToString() ?? eventArgs.Message);
+            DiagnosticLog.Write("interface", eventArgs.Exception?.ToString() ?? eventArgs.Message);
         AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
-            CrashLog.Write("process", eventArgs.ExceptionObject.ToString());
+            DiagnosticLog.Write("process", eventArgs.ExceptionObject.ToString());
         InitializeComponent();
     }
 

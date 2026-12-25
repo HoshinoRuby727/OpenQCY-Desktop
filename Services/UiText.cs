@@ -285,5 +285,6 @@ public static class UiText
             ["Connecting to the QCY control service"] = "Conectando ao serviço de controle QCY",
             ["Prefer high quality when the profile is available. Changing it can restart the connection."] = "Prioriza alta qualidade quando o perfil está disponível. Alterar pode reiniciar a conexão.",
             ["BLE scanning, the QCY control service, and its notifications."] = "Busca BLE, serviço de controle QCY e suas notificações.",
+            ["LDAC was sent and restarts the earbuds. Change game mode after they reconnect."] = "O LDAC foi enviado e reinicia os fones. Altere o modo jogo depois que reconectarem.",
         };
 }
