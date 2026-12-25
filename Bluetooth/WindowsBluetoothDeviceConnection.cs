@@ -74,7 +74,9 @@ internal sealed class WindowsBluetoothDeviceConnection : IBluetoothDeviceConnect
     public async Task<byte[]> ReadAsync(Guid characteristicUuid, CancellationToken cancellationToken = default)
     {
         var characteristic = GetCharacteristic(characteristicUuid);
-        var result = await characteristic.ReadValueAsync(BluetoothCacheMode.Uncached);
+        var result = await RunAsync(
+            () => characteristic.ReadValueAsync(BluetoothCacheMode.Uncached).AsTask(),
+            cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (result.Status != GattCommunicationStatus.Success)
         {
@@ -97,7 +99,9 @@ internal sealed class WindowsBluetoothDeviceConnection : IBluetoothDeviceConnect
             ? GattWriteOption.WriteWithoutResponse
             : GattWriteOption.WriteWithResponse;
 
-        var result = await characteristic.WriteValueWithResultAsync(buffer, option);
+        var result = await RunAsync(
+            () => characteristic.WriteValueWithResultAsync(buffer, option).AsTask(),
+            cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (result.Status != GattCommunicationStatus.Success)
         {
@@ -118,7 +122,9 @@ internal sealed class WindowsBluetoothDeviceConnection : IBluetoothDeviceConnect
             ? GattClientCharacteristicConfigurationDescriptorValue.Notify
             : GattClientCharacteristicConfigurationDescriptorValue.Indicate;
 
-        var status = await characteristic.WriteClientCharacteristicConfigurationDescriptorAsync(descriptorValue);
+        var status = await RunAsync(
+            () => characteristic.WriteClientCharacteristicConfigurationDescriptorAsync(descriptorValue).AsTask(),
+            cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (status != GattCommunicationStatus.Success)
         {
@@ -152,12 +158,26 @@ internal sealed class WindowsBluetoothDeviceConnection : IBluetoothDeviceConnect
         return ValueTask.CompletedTask;
     }
 
+    // Windows reports a link that drops mid-operation as a cancellation. Nobody asked for one, so
+    // surface it as a connection failure instead of letting callers treat it as user intent.
+    private static async Task<T> RunAsync<T>(Func<Task<T>> operation, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await operation();
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new InvalidOperationException("The Bluetooth link dropped during the operation.", exception);
+        }
+    }
+
     private GattCharacteristic GetCharacteristic(Guid uuid)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         return _characteristics.TryGetValue(uuid, out var characteristic)
             ? characteristic
-            : throw new NotSupportedException($"The N70 did not expose characteristic {uuid:D}.");
+            : throw new NotSupportedException($"The earbuds did not expose characteristic {uuid:D}.");
     }
 
     private void Characteristic_ValueChanged(GattCharacteristic sender, WindowsGattValueChangedEventArgs args)

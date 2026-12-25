@@ -36,6 +36,7 @@ public sealed record QcyDeviceState
     public byte? PromptVolume { get; init; }
     public byte PromptVolumeMaximum { get; init; } = 100;
     public ushort? AutoPowerOffMinutes { get; init; }
+    public byte? Balance { get; init; }
     public IReadOnlyDictionary<byte, byte> KeyFunctions { get; init; } = new Dictionary<byte, byte>();
     public byte? EqualizerPreset { get; init; }
     public IReadOnlyList<double> EqualizerGains { get; init; } = [];

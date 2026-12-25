@@ -13,7 +13,11 @@ public static class QcyUuids
     public const ushort CompanyId = 0x521C;
     public const ushort N70BlackVendorId = 23872;
     public const ushort N70AlternateVendorId = 23877;
+    public const ushort MeloBudsProVendorId = 19786;
 
     public static bool IsN70(ushort vendorId) =>
         vendorId is N70BlackVendorId or N70AlternateVendorId;
+
+    public static bool IsSupported(ushort vendorId) =>
+        QcyDeviceModel.FromVendorId(vendorId) is not null;
 }

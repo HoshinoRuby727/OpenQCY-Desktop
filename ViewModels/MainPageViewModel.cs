@@ -9,19 +9,6 @@ namespace OpenQCY_Desktop.ViewModels;
 
 public partial class MainPageViewModel : ObservableObject
 {
-    private static readonly IReadOnlyDictionary<string, byte> EqualizerPresetIds =
-        new Dictionary<string, byte>(StringComparer.Ordinal)
-        {
-            ["Spatial audio"] = 0,
-            ["Default"] = 1,
-            ["Soft stage"] = 2,
-            ["Pop"] = 3,
-            ["Bass boost"] = 4,
-            ["Rock"] = 5,
-            ["Soft"] = 6,
-            ["Classical"] = 7,
-        };
-
     private static readonly IReadOnlyDictionary<string, byte> TouchActionIds =
         new Dictionary<string, byte>(StringComparer.Ordinal)
         {
@@ -56,6 +43,10 @@ public partial class MainPageViewModel : ObservableObject
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _batteryRefreshTimer;
     private QcyNoiseControlState? _pendingNoiseControl;
     private long _noiseControlRequestVersion;
+    private QcyDeviceModel _model = QcyDeviceModel.N70;
+    private CancellationTokenSource? _balanceDebounce;
+    private CancellationTokenSource? _noiseLevelDebounce;
+    private ushort? _knownVendorId;
     private ulong? _knownBluetoothAddress;
     private ulong? _knownControlAddress;
     private ulong? _knownOtherAddress;
@@ -74,9 +65,67 @@ public partial class MainPageViewModel : ObservableObject
 
     public IReadOnlyList<string> NoiseModes { get; } = ["Noise cancellation", "Transparency", "Normal"];
     public IReadOnlyList<string> NoiseCancellationModes { get; } = [.. NoiseCancellationModeIds.Keys];
-    public IReadOnlyList<string> EqualizerPresets { get; } = [.. EqualizerPresetIds.Keys, "Custom"];
     public IReadOnlyList<string> TouchActions { get; } = [.. TouchActionIds.Keys];
-    public IReadOnlyList<string> DisconnectTimeouts { get; } = ["Never", "5 minutes", "15 minutes", "30 minutes", "1 hour"];
+    public IReadOnlyList<string> DisconnectTimeouts { get; } = ["Never", "5 minutes", "15 minutes", "30 minutes", "1 hour", "90 minutes", "2 hours"];
+
+    [ObservableProperty]
+    public partial IReadOnlyList<string> EqualizerPresets { get; set; } =
+        [.. QcyDeviceModel.N70.EqualizerPresets.Keys, "Custom"];
+
+    [ObservableProperty]
+    public partial string ModelName { get; set; } = UiText.T("QCY earbuds");
+
+    [ObservableProperty]
+    public partial bool NoiseLevelSupported { get; set; }
+
+    [ObservableProperty]
+    public partial double NoiseLevelMinimum { get; set; }
+
+    [ObservableProperty]
+    public partial double NoiseLevelMaximum { get; set; } = 6;
+
+    [ObservableProperty]
+    public partial double NoiseLevel { get; set; }
+
+    [ObservableProperty]
+    public partial bool BalanceSupported { get; set; }
+
+    [ObservableProperty]
+    public partial double Balance { get; set; } = 50;
+
+    public string BalanceDisplay => Balance switch
+    {
+        < 50 => UiText.F("L {0:F0}", 50 - Balance),
+        > 50 => UiText.F("R {0:F0}", Balance - 50),
+        _ => UiText.T("Center"),
+    };
+
+    [ObservableProperty]
+    public partial bool FindEarbudsSupported { get; set; }
+
+    [ObservableProperty]
+    public partial string LeftSingleTap { get; set; } = "No action";
+
+    [ObservableProperty]
+    public partial string RightSingleTap { get; set; } = "No action";
+
+    [ObservableProperty]
+    public partial string LeftTripleTap { get; set; } = "No action";
+
+    [ObservableProperty]
+    public partial string RightTripleTap { get; set; } = "No action";
+
+    [ObservableProperty]
+    public partial bool SingleTapSupported { get; set; }
+
+    [ObservableProperty]
+    public partial bool TripleTapSupported { get; set; }
+
+    [ObservableProperty]
+    public partial bool LongPressSupported { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool WindReductionSupported { get; set; } = true;
 
     [ObservableProperty]
     public partial string SelectedNoiseMode { get; set; } = "Noise cancellation";
@@ -114,7 +163,7 @@ public partial class MainPageViewModel : ObservableObject
     public partial bool RunAtStartupEnabled { get; set; }
 
     [ObservableProperty]
-    public partial string StartupStatus { get; set; } = "Opens in the background, in the notification area only.";
+    public partial string StartupStatus { get; set; } = UiText.T("Opens in the background, in the notification area only.");
 
     [ObservableProperty]
     public partial double PromptVolume { get; set; } = 64;
@@ -167,16 +216,16 @@ public partial class MainPageViewModel : ObservableObject
     public partial string DisconnectTimeout { get; set; } = "Never";
 
     [ObservableProperty]
-    public partial string SaveStatus { get; set; } = "Local preferences loaded";
+    public partial string SaveStatus { get; set; } = UiText.T("Local preferences loaded");
 
     [ObservableProperty]
-    public partial string DiscoveryStatus { get; set; } = "Ready to find the QCY control channel";
+    public partial string DiscoveryStatus { get; set; } = UiText.T("Ready to find the QCY control channel");
 
     [ObservableProperty]
-    public partial string DeviceName { get; set; } = "QCY MeloBuds N70";
+    public partial string DeviceName { get; set; } = UiText.T("QCY earbuds");
 
     [ObservableProperty]
-    public partial string ConnectionStatus { get; set; } = "Control disconnected";
+    public partial string ConnectionStatus { get; set; } = UiText.T("Control disconnected");
 
     [ObservableProperty]
     public partial string FirmwareVersion { get; set; } = "—";
@@ -191,7 +240,7 @@ public partial class MainPageViewModel : ObservableObject
     public partial string CaseBatteryDisplay { get; set; } = "—";
 
     [ObservableProperty]
-    public partial string BatteryStatus { get; set; } = "Looking for a recent N70 battery reading";
+    public partial string BatteryStatus { get; set; } = UiText.T("Looking for a recent battery reading");
 
     [ObservableProperty]
     public partial double LeftBattery { get; set; }
@@ -218,7 +267,7 @@ public partial class MainPageViewModel : ObservableObject
     public partial bool EqualizerPresetsSupported { get; set; }
 
     [ObservableProperty]
-    public partial string EqualizerCapabilityStatus { get; set; } = "Availability checked on connection";
+    public partial string EqualizerCapabilityStatus { get; set; } = UiText.T("Availability checked on connection");
 
     [ObservableProperty]
     public partial bool KeyFunctionsSupported { get; set; }
@@ -263,15 +312,15 @@ public partial class MainPageViewModel : ObservableObject
                 _isAggregateBatteryReading = true;
                 UpdateBatteryDisplays();
                 BatteryStatus = windowsBattery.IsConnected
-                    ? "Overall estimate provided by Windows; connecting to read each side"
-                    : "Last overall estimate stored by Windows";
+                    ? UiText.T("Overall estimate provided by Windows; connecting to read each side")
+                    : UiText.T("Last overall estimate stored by Windows");
             }
 
-            DiscoveryStatus = "Looking for the N70 already known to Windows…";
-            ConnectionStatus = "Looking for the saved control channel";
+            DiscoveryStatus = UiText.T("Looking for earbuds already known to Windows…");
+            ConnectionStatus = UiText.T("Looking for the saved control channel");
 
             var knownDevices = (await _bluetoothTransport.FindPairedQcyDevicesAsync())
-                .Where(device => QcyUuids.IsN70(device.VendorId))
+                .Where(device => QcyUuids.IsSupported(device.VendorId))
                 .ToList();
             var rememberedDevice = CreateRememberedDevice(desiredProfile);
             if (rememberedDevice is not null)
@@ -282,21 +331,25 @@ public partial class MainPageViewModel : ObservableObject
             var target = await ConnectFirstAvailableAsync(knownDevices);
             if (target is null)
             {
-                DiscoveryStatus = "The N70 was not cached; scanning for BLE advertisements…";
-                ConnectionStatus = "Looking for the control channel advertisement";
+                DiscoveryStatus = UiText.T("The earbuds were not cached; scanning for BLE advertisements…");
+                ConnectionStatus = UiText.T("Looking for the control channel advertisement");
                 var advertisedDevices = await _bluetoothTransport.ScanForQcyDevicesAsync(TimeSpan.FromSeconds(8));
-                var advertisedN70 = advertisedDevices
-                    .Where(device => QcyUuids.IsN70(device.VendorId))
+                var supportedDevices = advertisedDevices
+                    .Where(device => QcyUuids.IsSupported(device.VendorId))
                     .ToArray();
-                target = await ConnectFirstAvailableAsync(advertisedN70);
+                target = await ConnectFirstAvailableAsync(supportedDevices);
                 if (target is null)
                 {
                     throw new InvalidOperationException(
-                        "The N70 was not found in the Windows cache and did not advertise its control channel. Open the case or remove an earbud and try again.");
+                        UiText.T("The earbuds were not found in the Windows cache and did not advertise their control channel. Put them in the case, reopen it, and try again."));
                 }
             }
 
-            DeviceName = target.Name;
+            // A profile only describes the model it was saved for. On the first connection to
+            // another model, adopt the earbuds' own settings instead of overwriting them.
+            var profileMatchesDevice = RememberedVendorId(desiredProfile) is { } rememberedVendor &&
+                QcyDeviceModel.FromVendorId(rememberedVendor) == _model;
+            var applyProfile = desiredProfile.AutoApplyEnabled && profileMatchesDevice;
             RememberDevice(target);
             if (target.SignalStrength != short.MinValue)
             {
@@ -305,36 +358,51 @@ public partial class MainPageViewModel : ObservableObject
                 RightBattery = target.RightBattery;
                 CaseBattery = target.CaseBattery;
                 UpdateBatteryDisplays();
-                BatteryStatus = "Battery detected from the N70 advertisement";
+                BatteryStatus = UiText.T("Battery detected from the earbuds' advertisement");
             }
 
             ApplyDeviceState(_deviceClient!.State);
 
-            if (desiredProfile.AutoApplyEnabled)
+            string? profileError = null;
+            if (applyProfile)
             {
-                SaveStatus = "Reapplying the saved profile to the N70…";
-                await ApplyProfileToDeviceAsync(desiredProfile);
+                SaveStatus = UiText.T("Reapplying the saved profile to the earbuds…");
+                try
+                {
+                    await ApplyProfileToDeviceAsync(desiredProfile);
+                }
+                catch (Exception exception) when (_deviceClient.State.IsConnected)
+                {
+                    // One rejected setting must not tear down a working connection.
+                    profileError = FriendlyError(exception);
+                }
             }
 
             ApplyDeviceState(_deviceClient.State);
-            DiscoveryStatus = "QCY control channel connected and validated";
-            BatteryStatus = "Updates automatically while the control channel is connected";
-            Save();
-            SaveStatus = desiredProfile.AutoApplyEnabled
-                ? "Profile confirmed by the N70"
-                : "Current N70 state loaded";
+            DiscoveryStatus = UiText.T("QCY control channel connected and validated");
+            BatteryStatus = UiText.T("Updates automatically while the control channel is connected");
+            if (profileError is null)
+            {
+                Save();
+            }
+
+            SaveStatus = profileError is not null
+                ? UiText.F("Connected, but part of the profile was not applied: {0}", profileError)
+                : applyProfile
+                ? UiText.T("Profile confirmed by the earbuds")
+                : UiText.T("Current earbud state loaded");
         }
         catch (Exception exception)
         {
             await DisconnectCoreAsync(updateStatus: false);
-            ConnectionStatus = "Control disconnected";
+            ConnectionStatus = UiText.T("Control disconnected");
             DiscoveryStatus = FriendlyError(exception);
-            SaveStatus = "Your preferences remain saved on this PC";
+            SaveStatus = UiText.T("Your preferences remain saved on this PC");
             BatteryStatus = windowsBattery is not null
-                ? "Overall Windows estimate; open the case to read each earbud and the case"
+                ? UiText.T("Overall Windows estimate; open the case to read each earbud and the case")
                 : HasBatteryReading
-                ? "Showing the last reading received from the N70"
-                : "No reading — open the case or remove an earbud to advertise the battery";
+                ? UiText.T("Showing the last reading received from the earbuds")
+                : UiText.T("No reading — open the case or remove an earbud to advertise the battery");
         }
         finally
         {
@@ -354,13 +422,13 @@ public partial class MainPageViewModel : ObservableObject
         Save();
         if (_deviceClient is null || !_deviceClient.State.IsConnected)
         {
-            SaveStatus = "Profile saved — connect the N70 to apply it";
+            SaveStatus = UiText.T("Profile saved — connect the earbuds to apply it");
             return;
         }
 
         await RunDeviceActionAsync(
             client => ApplyProfileToDeviceAsync(CreateProfile()),
-            "Profile applied and confirmed by the N70");
+            UiText.T("Profile applied and confirmed by the earbuds"));
     }
 
     [RelayCommand]
@@ -368,7 +436,7 @@ public partial class MainPageViewModel : ObservableObject
     {
         if (_deviceClient is null || !_deviceClient.State.IsConnected)
         {
-            SaveStatus = "Equalizer saved — connect the N70 to apply it";
+            SaveStatus = UiText.T("Equalizer saved — connect the earbuds to apply it");
             return;
         }
 
@@ -376,32 +444,32 @@ public partial class MainPageViewModel : ObservableObject
         {
             if (!EqualizerSupported)
             {
-                SaveStatus = "This firmware does not expose a compatible equalizer channel";
+                SaveStatus = UiText.T("This firmware does not expose a compatible equalizer channel");
                 return;
             }
 
             await RunDeviceActionAsync(
                 client => client.SetCustomEqualizerAsync(GetEqualizerBands()),
-                "Custom equalizer confirmed by the N70");
+                UiText.T("Custom equalizer confirmed by the earbuds"));
             return;
         }
 
         if (!EqualizerPresetsSupported)
         {
-            SaveStatus = "Firmware 3.0.13 supports the custom curve but does not expose the legacy preset channel";
+            SaveStatus = UiText.T("This firmware supports the custom curve but does not expose presets");
             return;
         }
 
         await RunDeviceActionAsync(
-            client => client.SetEqualizerPresetAsync(EqualizerPresetIds[SelectedEqualizerPreset]),
-            "Preset confirmed by the N70");
+            client => client.SetEqualizerPresetAsync(_model.EqualizerPresets[SelectedEqualizerPreset]),
+            UiText.T("Preset confirmed by the earbuds"));
     }
 
     [RelayCommand]
     private void SaveProfile()
     {
         Save();
-        SaveStatus = "Preferences saved on this PC";
+        SaveStatus = UiText.T("Preferences saved on this PC");
     }
 
     [RelayCommand]
@@ -428,7 +496,7 @@ public partial class MainPageViewModel : ObservableObject
         }
 
         Save();
-        SaveStatus = "Equalizer reset — click Apply";
+        SaveStatus = UiText.T("Equalizer reset — click Apply");
     }
 
     public void Shutdown()
@@ -440,6 +508,11 @@ public partial class MainPageViewModel : ObservableObject
     partial void OnSelectedNoiseModeChanged(string value)
     {
         OnPropertyChanged(nameof(IsNoiseCancellationSelected));
+        if (!_isLoading && !_isSynchronizingDevice)
+        {
+            ResetNoiseLevel();
+        }
+
         if (value is null || !NoiseModes.Contains(value, StringComparer.Ordinal) ||
             _isLoading || _isSynchronizingDevice)
         {
@@ -458,6 +531,7 @@ public partial class MainPageViewModel : ObservableObject
             return;
         }
 
+        ResetNoiseLevel();
         Save();
         if (IsNoiseCancellationSelected)
         {
@@ -467,37 +541,42 @@ public partial class MainPageViewModel : ObservableObject
 
     partial void OnSelectedEqualizerPresetChanged(string value)
     {
+        if (value is null)
+        {
+            return;
+        }
+
         Save();
         if (value != "Custom" && EqualizerPresetsSupported &&
-            EqualizerPresetIds.TryGetValue(value, out var preset))
+            _model.EqualizerPresets.TryGetValue(value, out var preset))
         {
-            RunWhenConnected(client => client.SetEqualizerPresetAsync(preset), "Equalizer confirmed by the N70");
+            RunWhenConnected(client => client.SetEqualizerPresetAsync(preset), UiText.T("Equalizer confirmed by the earbuds"));
         }
     }
 
     partial void OnWearDetectionChanged(bool value) => PersistAndRun(
         client => client.SetWearDetectionAsync(value),
-        value ? "Wear detection enabled on the N70" : "Wear detection disabled on the N70");
+        value ? UiText.T("Wear detection enabled on the earbuds") : UiText.T("Wear detection disabled on the earbuds"));
 
     partial void OnLdacEnabledChanged(bool value) => PersistAndRun(
         client => client.SetLdacAsync(value),
-        "LDAC sent to the N70; the earbuds may restart the connection");
+        UiText.T("LDAC sent to the earbuds; the earbuds may restart the connection"));
 
     partial void OnMultipointEnabledChanged(bool value) => PersistAndRun(
         client => client.SetMultipointAsync(value),
-        "Multipoint sent to the N70; the earbuds may restart the connection");
+        UiText.T("Multipoint sent to the earbuds; the earbuds may restart the connection"));
 
     partial void OnGameModeEnabledChanged(bool value) => PersistAndRun(
         client => client.SetGameModeAsync(value),
-        "Game mode confirmed by the N70");
+        UiText.T("Game mode confirmed by the earbuds"));
 
     partial void OnWindReductionEnabledChanged(bool value) => PersistAndRun(
         client => client.SetWindDetectionAsync(value),
-        "Wind detection confirmed by the N70");
+        UiText.T("Wind detection confirmed by the earbuds"));
 
     partial void OnSleepModeEnabledChanged(bool value) => PersistAndRun(
         client => client.SetSleepModeAsync(value),
-        "Sleep mode confirmed by the N70");
+        UiText.T("Sleep mode confirmed by the earbuds"));
 
     partial void OnAutoApplyEnabledChanged(bool value) => Save();
 
@@ -512,8 +591,8 @@ public partial class MainPageViewModel : ObservableObject
         {
             _windowsStartupService.SetEnabled(value);
             StartupStatus = value
-                ? "Will start in the background, in the notification area only."
-                : "Will not start automatically with Windows.";
+                ? UiText.T("Will start in the background, in the notification area only.")
+                : UiText.T("Will not start automatically with Windows.");
         }
         catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or InvalidOperationException)
         {
@@ -527,7 +606,7 @@ public partial class MainPageViewModel : ObservableObject
                 _isUpdatingStartupSetting = false;
             }
 
-            StartupStatus = "Could not change the startup setting.";
+            StartupStatus = UiText.T("Could not change the startup setting.");
         }
     }
 
@@ -545,6 +624,66 @@ public partial class MainPageViewModel : ObservableObject
         _promptVolumeDebounce = new CancellationTokenSource();
         _ = SendPromptVolumeAfterDelayAsync(value, _promptVolumeDebounce.Token);
     }
+
+    partial void OnBalanceChanged(double value)
+    {
+        OnPropertyChanged(nameof(BalanceDisplay));
+        Save();
+        if (CanSendToDevice && BalanceSupported)
+        {
+            RunDebounced(ref _balanceDebounce, () => RunDeviceActionAsync(
+                client => client.SetBalanceAsync((byte)Math.Round(value)),
+                UiText.T("Channel balance confirmed by the earbuds")));
+        }
+    }
+
+    partial void OnNoiseLevelChanged(double value)
+    {
+        Save();
+        if (CanSendToDevice && NoiseLevelSupported)
+        {
+            RunDebounced(ref _noiseLevelDebounce, () =>
+            {
+                QueueNoiseControlChange();
+                return Task.CompletedTask;
+            });
+        }
+    }
+
+    private static void RunDebounced(ref CancellationTokenSource? source, Func<Task> action)
+    {
+        source?.Cancel();
+        source?.Dispose();
+        source = new CancellationTokenSource();
+        _ = RunAfterDelayAsync(action, source.Token);
+    }
+
+    private static async Task RunAfterDelayAsync(Func<Task> action, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(350, cancellationToken);
+            await action();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    [RelayCommand]
+    private Task StartFindEarbudsAsync() => RunDeviceActionAsync(
+        client => client.SetFindEarbudsAsync(true),
+        UiText.T("Locator started — press Stop when you find the earbuds"));
+
+    [RelayCommand]
+    private Task StopFindEarbudsAsync() => RunDeviceActionAsync(
+        client => client.SetFindEarbudsAsync(false),
+        UiText.T("Locator stopped"));
+
+    partial void OnLeftSingleTapChanged(string value) => PersistTouchFunctions();
+    partial void OnRightSingleTapChanged(string value) => PersistTouchFunctions();
+    partial void OnLeftTripleTapChanged(string value) => PersistTouchFunctions();
+    partial void OnRightTripleTapChanged(string value) => PersistTouchFunctions();
 
     partial void OnEqBand1Changed(double value) => PersistEqualizerBand();
     partial void OnEqBand2Changed(double value) => PersistEqualizerBand();
@@ -564,11 +703,11 @@ public partial class MainPageViewModel : ObservableObject
 
     partial void OnDisconnectTimeoutChanged(string value) => PersistAndRun(
         client => client.SetAutoPowerOffAsync(ToAutoPowerOffMinutes(value)),
-        "Automatic power off confirmed by the N70");
+        UiText.T("Automatic power off confirmed by the earbuds"));
 
     private async Task ApplyProfileToDeviceAsync(DeviceProfile profile)
     {
-        var client = _deviceClient ?? throw new InvalidOperationException("The N70 is not connected.");
+        var client = _deviceClient ?? throw new InvalidOperationException(UiText.T("The earbuds are not connected."));
         var state = client.State;
 
         if (state.WearDetectionEnabled.HasValue && state.WearDetectionEnabled != profile.WearDetection)
@@ -576,12 +715,13 @@ public partial class MainPageViewModel : ObservableObject
             await client.SetWearDetectionAsync(profile.WearDetection);
         }
 
-        var noiseControl = ToNoiseControl(profile.SelectedNoiseMode, profile.SelectedNoiseCancellationMode);
+        var noiseControl = ToNoiseControl(
+            profile.SelectedNoiseMode,
+            profile.SelectedNoiseCancellationMode,
+            profile.NoiseLevel);
         if (state.NoiseControl is not null && state.NoiseControl != noiseControl)
         {
-            await client.SetNoiseModeAsync(
-                noiseControl.Mode,
-                noiseControl.CancellationMode ?? QcyNoiseCancellationMode.Adaptive);
+            await client.SetNoiseControlAsync(noiseControl);
         }
 
         if (state.GameModeEnabled.HasValue && state.GameModeEnabled != profile.GameModeEnabled)
@@ -609,9 +749,16 @@ public partial class MainPageViewModel : ObservableObject
         }
 
         var autoPowerOff = ToAutoPowerOffMinutes(profile.DisconnectTimeout);
-        if (state.AutoPowerOffMinutes.HasValue && state.AutoPowerOffMinutes != autoPowerOff)
+        if (state.AutoPowerOffMinutes.HasValue &&
+            FromAutoPowerOffMinutes(state.AutoPowerOffMinutes.Value) != profile.DisconnectTimeout)
         {
             await client.SetAutoPowerOffAsync(autoPowerOff);
+        }
+
+        var balance = (byte)Math.Round(profile.Balance);
+        if (state.Balance.HasValue && state.Balance != balance)
+        {
+            await client.SetBalanceAsync(balance);
         }
 
         if (profile.SelectedEqualizerPreset == "Custom" && EqualizerSupported)
@@ -619,7 +766,7 @@ public partial class MainPageViewModel : ObservableObject
             await client.SetCustomEqualizerAsync(profile.EqBands);
         }
         else if (EqualizerPresetsSupported &&
-            EqualizerPresetIds.TryGetValue(profile.SelectedEqualizerPreset, out var preset) &&
+            _model.EqualizerPresets.TryGetValue(profile.SelectedEqualizerPreset, out var preset) &&
             state.EqualizerPreset != preset)
         {
             await client.SetEqualizerPresetAsync(preset);
@@ -627,7 +774,11 @@ public partial class MainPageViewModel : ObservableObject
 
         if (KeyFunctionsSupported && state.KeyFunctions.Count > 0)
         {
-            await client.SetKeyFunctionsAsync(BuildKeyFunctionMap(profile, state.KeyFunctions));
+            var mappings = BuildKeyFunctionMap(profile, state.KeyFunctions);
+            if (mappings.Any(pair => state.KeyFunctions[pair.Key] != pair.Value))
+            {
+                await client.SetKeyFunctionsAsync(mappings);
+            }
         }
 
         // These two settings can restart the Bluetooth link, so they are deliberately last.
@@ -661,7 +812,7 @@ public partial class MainPageViewModel : ObservableObject
         try
         {
             IsDeviceConnected = state.IsConnected;
-            ConnectionStatus = state.IsConnected ? "QCY control connected" : "Control disconnected";
+            ConnectionStatus = state.IsConnected ? UiText.T("QCY control connected") : UiText.T("Control disconnected");
             DeviceName = state.DeviceName;
             FirmwareVersion = state.FirmwareVersion ?? "—";
             if (state.Battery.Left.HasValue || state.Battery.Right.HasValue || state.Battery.Case.HasValue)
@@ -675,7 +826,7 @@ public partial class MainPageViewModel : ObservableObject
             UpdateBatteryDisplays();
             if (state.Battery.Left.HasValue || state.Battery.Right.HasValue || state.Battery.Case.HasValue)
             {
-                BatteryStatus = "Updates automatically while the control channel is connected";
+                BatteryStatus = UiText.T("Updates automatically while the control channel is connected");
             }
 
             WearDetectionSupported = state.WearDetectionProtocol != QcyWearDetectionProtocol.Unknown;
@@ -695,6 +846,7 @@ public partial class MainPageViewModel : ObservableObject
                 }
 
                 SelectedNoiseMode = FromNoiseMode(state.NoiseControl.Mode);
+                UpdateNoiseLevel(state.NoiseControl);
             }
 
             GameModeEnabled = state.GameModeEnabled ?? GameModeEnabled;
@@ -710,13 +862,16 @@ public partial class MainPageViewModel : ObservableObject
 
             if (state.AutoPowerOffMinutes.HasValue)
             {
-                DisconnectTimeout = FromAutoPowerOffMinutes(state.AutoPowerOffMinutes.Value);
+                DisconnectTimeout =
+                    FromAutoPowerOffMinutes(state.AutoPowerOffMinutes.Value) ?? DisconnectTimeout;
             }
+
+            Balance = state.Balance ?? Balance;
 
             if (state.EqualizerPreset.HasValue)
             {
-                SelectedEqualizerPreset = EqualizerPresetIds
-                    .FirstOrDefault(pair => pair.Value == state.EqualizerPreset.Value).Key ?? SelectedEqualizerPreset;
+                SelectedEqualizerPreset = _model.EqualizerPresets
+                    .FirstOrDefault(pair => pair.Value == state.EqualizerPreset.Value).Key ?? "Custom";
             }
 
             if (state.EqualizerGains.Count == 10)
@@ -735,6 +890,13 @@ public partial class MainPageViewModel : ObservableObject
 
             if (state.KeyFunctions.Count > 0)
             {
+                SingleTapSupported = state.KeyFunctions.ContainsKey(0x01);
+                TripleTapSupported = state.KeyFunctions.ContainsKey(0x05);
+                LongPressSupported = state.KeyFunctions.ContainsKey(0x09);
+                LeftSingleTap = FromTouchAction(state.KeyFunctions.GetValueOrDefault((byte)0x01));
+                RightSingleTap = FromTouchAction(state.KeyFunctions.GetValueOrDefault((byte)0x02));
+                LeftTripleTap = FromTouchAction(state.KeyFunctions.GetValueOrDefault((byte)0x05));
+                RightTripleTap = FromTouchAction(state.KeyFunctions.GetValueOrDefault((byte)0x06));
                 LeftDoubleTap = FromTouchAction(state.KeyFunctions.GetValueOrDefault((byte)0x03));
                 RightDoubleTap = FromTouchAction(state.KeyFunctions.GetValueOrDefault((byte)0x04));
                 LeftLongPress = FromTouchAction(state.KeyFunctions.GetValueOrDefault((byte)0x09));
@@ -759,7 +921,11 @@ public partial class MainPageViewModel : ObservableObject
             characteristics.Any(info => info.Uuid == QcyUuids.Command && info.CanWrite) &&
             characteristics.Any(info => info.Uuid == QcyUuids.Notification && info.CanNotify);
         EqualizerPresetsSupported = state.IsConnected &&
-            characteristics.Any(info => info.Uuid == QcyUuids.Equalizer && info.CanWrite);
+            (characteristics.Any(info => info.Uuid == QcyUuids.Equalizer && info.CanWrite) ||
+                (_model.SupportsPresetCommand && state.EqualizerPreset.HasValue));
+        BalanceSupported = state.IsConnected && state.Balance.HasValue;
+        FindEarbudsSupported = state.IsConnected && _model.SupportsFindEarbuds;
+        WindReductionSupported = !state.IsConnected || state.WindDetectionEnabled.HasValue;
         var customEqualizerConfirmed = state.IsConnected && state.EqualizerGains.Count == 10;
 
         // The custom ten-band EQ is sent through the validated command/notification
@@ -767,14 +933,14 @@ public partial class MainPageViewModel : ObservableObject
         // The write path still requires a device response before reporting success.
         EqualizerSupported = commandChannelSupported;
         EqualizerCapabilityStatus = !state.IsConnected
-            ? "Availability checked on connection"
+            ? UiText.T("Availability checked on connection")
             : EqualizerPresetsSupported
-            ? "Presets and custom curve available"
+            ? UiText.T("Presets and custom curve available")
             : customEqualizerConfirmed
-                ? "Custom curve available · presets not exposed by the firmware"
+                ? UiText.T("Custom curve available · presets not exposed by the firmware")
                 : commandChannelSupported
-                    ? "Custom curve available through the control channel · presets not exposed by the firmware"
-                    : "Equalizer control channel not found";
+                    ? UiText.T("Custom curve available through the control channel · presets not exposed by the firmware")
+                    : UiText.T("Equalizer control channel not found");
         KeyFunctionsSupported = state.IsConnected &&
             characteristics.Any(info => info.Uuid == QcyUuids.KeyFunctions && info.CanWrite);
         WearDetectionSupported = state.IsConnected &&
@@ -786,7 +952,7 @@ public partial class MainPageViewModel : ObservableObject
         Save();
         RunWhenConnected(
             client => client.SetKeyFunctionsAsync(BuildKeyFunctionMap(CreateProfile(), client.State.KeyFunctions)),
-            "Gestures confirmed by the N70");
+            UiText.T("Gestures confirmed by the earbuds"));
     }
 
     private void PersistEqualizerBand()
@@ -833,11 +999,8 @@ public partial class MainPageViewModel : ObservableObject
 
         try
         {
-            SaveStatus = $"Applying {NoiseControlDisplayName(requested)}…";
-            await client.SetNoiseModeAsync(
-                requested.Mode,
-                requested.CancellationMode ?? QcyNoiseCancellationMode.Adaptive,
-                cancellationToken);
+            SaveStatus = UiText.F("Applying {0}…", NoiseControlDisplayName(requested));
+            await client.SetNoiseControlAsync(requested, cancellationToken);
             if (version != Volatile.Read(ref _noiseControlRequestVersion))
             {
                 return;
@@ -845,12 +1008,12 @@ public partial class MainPageViewModel : ObservableObject
 
             if (client.State.NoiseControl != requested)
             {
-                throw new InvalidOperationException("The final reading does not match the latest selection.");
+                throw new InvalidOperationException(UiText.T("The final reading does not match the latest selection."));
             }
 
             _pendingNoiseControl = null;
             ApplyDeviceState(client.State);
-            SaveStatus = $"{NoiseControlDisplayName(requested)} confirmed by the N70";
+            SaveStatus = UiText.F("{0} confirmed by the earbuds", NoiseControlDisplayName(requested));
         }
         catch (OperationCanceledException) when (version != Volatile.Read(ref _noiseControlRequestVersion))
         {
@@ -864,7 +1027,7 @@ public partial class MainPageViewModel : ObservableObject
 
             _pendingNoiseControl = null;
             ApplyDeviceState(client.State);
-            SaveStatus = $"Not confirmed by the N70: {FriendlyError(exception)}";
+            SaveStatus = UiText.F("Not confirmed by the earbuds: {0}", FriendlyError(exception));
         }
     }
 
@@ -892,7 +1055,7 @@ public partial class MainPageViewModel : ObservableObject
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
-                BatteryStatus = "Automatic reading failed; trying again shortly";
+                BatteryStatus = UiText.T("Automatic reading failed; trying again shortly");
             }
 
             return;
@@ -922,13 +1085,13 @@ public partial class MainPageViewModel : ObservableObject
 
         try
         {
-            SaveStatus = "Sending to the N70…";
+            SaveStatus = UiText.T("Sending to the earbuds…");
             await action(client);
             SaveStatus = successMessage;
         }
         catch (Exception exception)
         {
-            SaveStatus = $"Not confirmed by the N70: {FriendlyError(exception)}";
+            SaveStatus = UiText.F("Not confirmed by the earbuds: {0}", FriendlyError(exception));
         }
     }
 
@@ -939,7 +1102,7 @@ public partial class MainPageViewModel : ObservableObject
             await Task.Delay(350, cancellationToken);
             await RunDeviceActionAsync(
                 client => client.SetPromptVolumeAsync(value, cancellationToken),
-                "Prompt volume confirmed by the N70");
+                UiText.T("Prompt volume confirmed by the earbuds"));
         }
         catch (OperationCanceledException)
         {
@@ -952,12 +1115,18 @@ public partial class MainPageViewModel : ObservableObject
         foreach (var candidate in candidates.DistinctBy(device =>
                      (device.BluetoothAddress, device.ControlAddress, device.OtherAddress)))
         {
+            if (QcyDeviceModel.FromVendorId(candidate.VendorId) is not { } model)
+            {
+                continue;
+            }
+
             try
             {
-                ConnectionStatus = "Connecting to the QCY A001 service";
+                ConnectionStatus = UiText.T("Connecting to the QCY A001 service");
                 _connection = await _bluetoothTransport.ConnectAsync(candidate);
-                ConnectionStatus = "Reading N70 settings and battery";
-                _deviceClient = await QcyDeviceClient.CreateAsync(_connection);
+                ConnectionStatus = UiText.T("Reading settings and battery");
+                _deviceClient = await QcyDeviceClient.CreateAsync(_connection, model);
+                UseModel(model);
                 _deviceClient.StateChanged += DeviceClient_StateChanged;
                 return candidate;
             }
@@ -974,6 +1143,68 @@ public partial class MainPageViewModel : ObservableObject
         return null;
     }
 
+    private void UseModel(QcyDeviceModel model)
+    {
+        _model = model;
+        ModelName = model.ShortName;
+        var wasSynchronizing = _isSynchronizingDevice;
+        _isSynchronizingDevice = true;
+        try
+        {
+            // Replacing the list clears the ComboBox selection, so restore a valid one.
+            var selected = SelectedEqualizerPreset;
+            EqualizerPresets = [.. model.EqualizerPresets.Keys, "Custom"];
+            SelectedEqualizerPreset = selected is not null && EqualizerPresets.Contains(selected)
+                ? selected
+                : "Default";
+        }
+        finally
+        {
+            _isSynchronizingDevice = wasSynchronizing;
+        }
+    }
+
+    private static ushort? RememberedVendorId(DeviceProfile profile) =>
+        // Profiles written before other models were supported can only belong to an N70.
+        profile.KnownVendorId ??
+        (profile.KnownBluetoothAddress ?? profile.KnownControlAddress ?? profile.KnownOtherAddress) switch
+        {
+            null => null,
+            _ => QcyUuids.N70BlackVendorId,
+        };
+
+    private void UpdateNoiseLevel(QcyNoiseControlState state)
+    {
+        var wasSynchronizing = _isSynchronizingDevice;
+        _isSynchronizingDevice = true;
+        try
+        {
+            NoiseLevelSupported = _model.SupportsNoiseLevels && state.MaximumLevel > 0;
+            if (NoiseLevelSupported)
+            {
+                NoiseLevelMinimum = state.MinimumLevel;
+                NoiseLevelMaximum = state.MaximumLevel;
+                NoiseLevel = state.NoiseValue;
+            }
+        }
+        finally
+        {
+            _isSynchronizingDevice = wasSynchronizing;
+        }
+    }
+
+    private void ResetNoiseLevel()
+    {
+        if (SelectedNoiseMode is not null && SelectedNoiseCancellationMode is not null)
+        {
+            UpdateNoiseLevel(QcyNoiseControlState.Create(
+                ToNoiseMode(SelectedNoiseMode),
+                NoiseCancellationModeIds.GetValueOrDefault(
+                    SelectedNoiseCancellationMode,
+                    QcyNoiseCancellationMode.Adaptive)));
+        }
+    }
+
     private BluetoothDeviceInfo? CreateRememberedDevice(DeviceProfile profile)
     {
         var primaryAddress = profile.KnownBluetoothAddress ??
@@ -987,7 +1218,7 @@ public partial class MainPageViewModel : ObservableObject
                 primaryAddress.Value,
                 profile.KnownControlAddress,
                 profile.KnownOtherAddress,
-                QcyUuids.N70BlackVendorId,
+                RememberedVendorId(profile)!.Value,
                 short.MinValue,
                 0,
                 0,
@@ -1000,6 +1231,7 @@ public partial class MainPageViewModel : ObservableObject
 
     private void RememberDevice(BluetoothDeviceInfo device)
     {
+        _knownVendorId = device.VendorId;
         if (device.BluetoothAddress != 0)
         {
             _knownBluetoothAddress = device.BluetoothAddress;
@@ -1012,6 +1244,8 @@ public partial class MainPageViewModel : ObservableObject
     private async Task DisconnectCoreAsync(bool updateStatus)
     {
         _promptVolumeDebounce?.Cancel();
+        _balanceDebounce?.Cancel();
+        _noiseLevelDebounce?.Cancel();
         _noiseControlCancellation?.Cancel();
         _pendingNoiseControl = null;
         if (_deviceClient is not null)
@@ -1030,12 +1264,14 @@ public partial class MainPageViewModel : ObservableObject
         WearDetectionSupported = false;
         EqualizerSupported = false;
         EqualizerPresetsSupported = false;
-        EqualizerCapabilityStatus = "Availability checked on connection";
+        EqualizerCapabilityStatus = UiText.T("Availability checked on connection");
         KeyFunctionsSupported = false;
+        BalanceSupported = false;
+        FindEarbudsSupported = false;
         if (updateStatus)
         {
-            ConnectionStatus = "Control disconnected";
-            DiscoveryStatus = "Control connection closed";
+            ConnectionStatus = UiText.T("Control disconnected");
+            DiscoveryStatus = UiText.T("Control connection closed");
         }
     }
 
@@ -1054,6 +1290,18 @@ public partial class MainPageViewModel : ObservableObject
             _knownBluetoothAddress = profile.KnownBluetoothAddress;
             _knownControlAddress = profile.KnownControlAddress;
             _knownOtherAddress = profile.KnownOtherAddress;
+            _knownVendorId = RememberedVendorId(profile);
+            if (_knownVendorId is { } vendorId && QcyDeviceModel.FromVendorId(vendorId) is { } model)
+            {
+                UseModel(model);
+            }
+
+            NoiseLevel = profile.NoiseLevel;
+            Balance = profile.Balance;
+            LeftSingleTap = profile.LeftSingleTap;
+            RightSingleTap = profile.RightSingleTap;
+            LeftTripleTap = profile.LeftTripleTap;
+            RightTripleTap = profile.RightTripleTap;
             SelectedNoiseMode = profile.SelectedNoiseMode;
             SelectedNoiseCancellationMode = profile.SelectedNoiseCancellationMode;
             SelectedEqualizerPreset = profile.SelectedEqualizerPreset;
@@ -1094,13 +1342,13 @@ public partial class MainPageViewModel : ObservableObject
         {
             RunAtStartupEnabled = _windowsStartupService.IsEnabled;
             StartupStatus = RunAtStartupEnabled
-                ? "Will start in the background, in the notification area only."
-                : "Opens in the background, in the notification area only.";
+                ? UiText.T("Will start in the background, in the notification area only.")
+                : UiText.T("Opens in the background, in the notification area only.");
         }
         catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or InvalidOperationException)
         {
             RunAtStartupEnabled = false;
-            StartupStatus = "Could not read the startup setting.";
+            StartupStatus = UiText.T("Could not read the startup setting.");
         }
         finally
         {
@@ -1124,6 +1372,13 @@ public partial class MainPageViewModel : ObservableObject
         KnownBluetoothAddress = _knownBluetoothAddress,
         KnownControlAddress = _knownControlAddress,
         KnownOtherAddress = _knownOtherAddress,
+        KnownVendorId = _knownVendorId,
+        NoiseLevel = NoiseLevel,
+        Balance = Balance,
+        LeftSingleTap = LeftSingleTap,
+        RightSingleTap = RightSingleTap,
+        LeftTripleTap = LeftTripleTap,
+        RightTripleTap = RightTripleTap,
         SelectedNoiseMode = SelectedNoiseMode,
         SelectedNoiseCancellationMode = SelectedNoiseCancellationMode,
         SelectedEqualizerPreset = SelectedEqualizerPreset,
@@ -1167,13 +1422,28 @@ public partial class MainPageViewModel : ObservableObject
         DeviceProfile profile,
         IReadOnlyDictionary<byte, byte> current)
     {
-        var mappings = new Dictionary<byte, byte>(current)
+        var mappings = new Dictionary<byte, byte>(current);
+        foreach (var (key, action) in new (byte, string)[]
         {
-            [0x03] = TouchActionIds[profile.LeftDoubleTap],
-            [0x04] = TouchActionIds[profile.RightDoubleTap],
-            [0x09] = TouchActionIds[profile.LeftLongPress],
-            [0x0A] = TouchActionIds[profile.RightLongPress],
-        };
+            (0x01, profile.LeftSingleTap),
+            (0x02, profile.RightSingleTap),
+            (0x03, profile.LeftDoubleTap),
+            (0x04, profile.RightDoubleTap),
+            (0x05, profile.LeftTripleTap),
+            (0x06, profile.RightTripleTap),
+            (0x09, profile.LeftLongPress),
+            (0x0A, profile.RightLongPress),
+        })
+        {
+            // Only touch gestures the earbuds reported, and keep functions this app cannot name:
+            // they are displayed as "No action" but must survive edits to other gestures.
+            if (current.TryGetValue(key, out var existing) &&
+                action is not null && action != FromTouchAction(existing))
+            {
+                mappings[key] = TouchActionIds[action];
+            }
+        }
+
         return mappings;
     }
 
@@ -1184,12 +1454,15 @@ public partial class MainPageViewModel : ObservableObject
         _ => QcyNoiseMode.NoiseCancellation,
     };
 
-    private static QcyNoiseControlState ToNoiseControl(string mode, string cancellationMode) =>
-        QcyNoiseControlState.Create(
+    private QcyNoiseControlState ToNoiseControl(string mode, string cancellationMode, double level)
+    {
+        var state = QcyNoiseControlState.Create(
             ToNoiseMode(mode),
             NoiseCancellationModeIds.GetValueOrDefault(
                 cancellationMode,
                 QcyNoiseCancellationMode.Adaptive));
+        return _model.SupportsNoiseLevels ? state.WithLevel((byte)Math.Round(level)) : state;
+    }
 
     private bool TryGetSelectedNoiseControl(out QcyNoiseControlState state)
     {
@@ -1201,17 +1474,17 @@ public partial class MainPageViewModel : ObservableObject
             return false;
         }
 
-        state = ToNoiseControl(SelectedNoiseMode, SelectedNoiseCancellationMode);
+        state = ToNoiseControl(SelectedNoiseMode, SelectedNoiseCancellationMode, NoiseLevel);
         return true;
     }
 
     private static string FromNoiseCancellationMode(QcyNoiseCancellationMode value) =>
         NoiseCancellationModeIds.First(pair => pair.Value == value).Key;
 
-    private static string NoiseControlDisplayName(QcyNoiseControlState state) =>
+    private static string NoiseControlDisplayName(QcyNoiseControlState state) => UiText.T(
         state.Mode == QcyNoiseMode.NoiseCancellation && state.CancellationMode.HasValue
             ? FromNoiseCancellationMode(state.CancellationMode.Value)
-            : FromNoiseMode(state.Mode);
+            : FromNoiseMode(state.Mode));
 
     private static string FromNoiseMode(QcyNoiseMode value) => value switch
     {
@@ -1220,22 +1493,27 @@ public partial class MainPageViewModel : ObservableObject
         _ => "Noise cancellation",
     };
 
-    private static ushort ToAutoPowerOffMinutes(string value) => value switch
+    private ushort ToAutoPowerOffMinutes(string value) => value switch
     {
         "5 minutes" => 5,
         "15 minutes" => 15,
         "30 minutes" => 30,
         "1 hour" => 60,
-        _ => ushort.MaxValue,
+        "90 minutes" => 90,
+        "2 hours" => 120,
+        _ => _model.NeverPowerOffMinutes,
     };
 
-    private static string FromAutoPowerOffMinutes(ushort value) => value switch
+    private static string? FromAutoPowerOffMinutes(ushort value) => value switch
     {
         5 => "5 minutes",
         15 => "15 minutes",
         30 => "30 minutes",
         60 => "1 hour",
-        _ => "Never",
+        90 => "90 minutes",
+        120 => "2 hours",
+        0 or >= 50000 => "Never",
+        _ => null,
     };
 
     private static string FromTouchAction(byte id) =>
@@ -1243,8 +1521,8 @@ public partial class MainPageViewModel : ObservableObject
 
     private static string FriendlyError(Exception exception) => exception switch
     {
-        UnauthorizedAccessException => "Windows blocked Bluetooth access for the app.",
-        OperationCanceledException => "Bluetooth operation canceled.",
+        UnauthorizedAccessException => UiText.T("Windows blocked Bluetooth access for the app."),
+        OperationCanceledException => UiText.T("Bluetooth operation canceled."),
         _ => exception.Message,
     };
 }

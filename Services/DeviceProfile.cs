@@ -6,8 +6,10 @@ public sealed class DeviceProfile
     public ulong? KnownBluetoothAddress { get; set; }
     public ulong? KnownControlAddress { get; set; }
     public ulong? KnownOtherAddress { get; set; }
+    public ushort? KnownVendorId { get; set; }
     public string SelectedNoiseMode { get; set; } = "Noise cancellation";
     public string SelectedNoiseCancellationMode { get; set; } = "Adaptive";
+    public double NoiseLevel { get; set; }
     public string SelectedEqualizerPreset { get; set; } = "Default";
     public bool WearDetection { get; set; }
     public bool LdacEnabled { get; set; } = true;
@@ -18,6 +20,11 @@ public sealed class DeviceProfile
     public bool AutoApplyEnabled { get; set; } = true;
     public double PromptVolume { get; set; } = 64;
     public double[] EqBands { get; set; } = new double[10];
+    public double Balance { get; set; } = 50;
+    public string LeftSingleTap { get; set; } = "No action";
+    public string RightSingleTap { get; set; } = "No action";
+    public string LeftTripleTap { get; set; } = "No action";
+    public string RightTripleTap { get; set; } = "No action";
     public string LeftDoubleTap { get; set; } = "Play / pause";
     public string RightDoubleTap { get; set; } = "Next track";
     public string LeftLongPress { get; set; } = "Noise control";

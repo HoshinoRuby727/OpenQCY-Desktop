@@ -43,6 +43,23 @@ public sealed record QcyNoiseControlState(
             _ => throw new ArgumentOutOfRangeException(nameof(mode)),
         };
 
+    /// <summary>Highest adjustable strength for this scene, or 0 when the scene has a single level.</summary>
+    public byte MaximumLevel => Mode switch
+    {
+        QcyNoiseMode.Transparency => 6,
+        QcyNoiseMode.NoiseCancellation when CancellationMode is
+            QcyNoiseCancellationMode.Indoor or
+            QcyNoiseCancellationMode.Commuting or
+            QcyNoiseCancellationMode.Noisy => 2,
+        _ => 0,
+    };
+
+    // Transparency level 0 uses a different sub-scene in the official app, so it is not offered.
+    public byte MinimumLevel => Mode == QcyNoiseMode.Transparency ? (byte)1 : (byte)0;
+
+    public QcyNoiseControlState WithLevel(byte level) =>
+        MaximumLevel == 0 ? this : this with { NoiseValue = Math.Clamp(level, MinimumLevel, MaximumLevel) };
+
     public static QcyNoiseControlState? Parse(ReadOnlySpan<byte> parameters)
     {
         if (parameters.Length < 3)
@@ -151,6 +168,7 @@ public static class QcyCommands
 {
     public const byte InEarDetectionOpcode = 0x06;
     public const byte WearingDetectionOpcode = 0x2C;
+    public const byte BalanceOpcode = 0x16;
 
     public static byte[] Request(byte opcode) => QcyPacket.Pack(0xFE, [opcode]);
 
@@ -171,7 +189,10 @@ public static class QcyCommands
     public static byte[] SetNoiseMode(
         QcyNoiseMode mode,
         QcyNoiseCancellationMode cancellationMode = QcyNoiseCancellationMode.Adaptive) =>
-        QcyPacket.Pack(0x17, QcyNoiseControlState.Create(mode, cancellationMode).ToParameters());
+        SetNoiseControl(QcyNoiseControlState.Create(mode, cancellationMode));
+
+    public static byte[] SetNoiseControl(QcyNoiseControlState state) =>
+        QcyPacket.Pack(0x17, state.ToParameters());
 
     public static byte[] SetGameMode(bool enabled) => Toggle(0x09, enabled);
     public static byte[] SetSleepMode(bool enabled) => Toggle(0x10, enabled);
@@ -190,6 +211,17 @@ public static class QcyCommands
     }
 
     public static byte[] SetEqualizerPreset(byte presetIndex) => [presetIndex];
+
+    /// <summary>Selects a built-in preset through the command channel: no gain and no band records.</summary>
+    public static byte[] SelectEqualizerPreset(byte presetIndex) =>
+        QcyPacket.Pack(0x22, [presetIndex, 0x00, 0x00]);
+
+    /// <summary>0 is fully left, 50 is centered, and 100 is fully right.</summary>
+    public static byte[] SetBalance(byte value) =>
+        QcyPacket.Pack(BalanceOpcode, [Math.Min(value, (byte)100)]);
+
+    public static byte[] SetFindEarbuds(bool active) =>
+        QcyPacket.Pack(0x05, [active ? (byte)0x01 : (byte)0x00]);
 
     public static byte[] SetKeyFunctions(IReadOnlyDictionary<byte, byte> mappings)
     {
@@ -225,7 +257,7 @@ public static class QcyCommands
         int[] frequencies = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
         if (gains.Count != frequencies.Length)
         {
-            throw new ArgumentException("The N70 equalizer requires exactly 10 bands.", nameof(gains));
+            throw new ArgumentException("The equalizer requires exactly 10 bands.", nameof(gains));
         }
 
         var parameters = new byte[3 + frequencies.Length * 7];

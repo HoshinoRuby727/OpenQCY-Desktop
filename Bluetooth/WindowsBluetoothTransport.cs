@@ -12,6 +12,7 @@ public sealed class WindowsBluetoothTransport : IBluetoothTransport
 {
     private const string BatteryLifeProperty = "System.Devices.BatteryLife";
     private const string IsConnectedProperty = "System.Devices.Aep.IsConnected";
+    private static readonly TimeSpan ScanGracePeriod = TimeSpan.FromMilliseconds(400);
 
     public async Task<BluetoothBatteryInfo?> FindWindowsBatteryAsync(
         CancellationToken cancellationToken = default)
@@ -22,7 +23,7 @@ public sealed class WindowsBluetoothTransport : IBluetoothTransport
         cancellationToken.ThrowIfCancellationRequested();
 
         return pairedDevices
-            .Where(device => LooksLikeN70(device.Name))
+            .Where(device => LooksLikeSupportedModel(device.Name))
             .Select(device => new
             {
                 device.Name,
@@ -77,7 +78,7 @@ public sealed class WindowsBluetoothTransport : IBluetoothTransport
 
         var pairedSelector = BluetoothLEDevice.GetDeviceSelectorFromPairingState(true);
         var pairedDevices = await DeviceInformation.FindAllAsync(pairedSelector);
-        foreach (var pairedDevice in pairedDevices.Where(device => LooksLikeN70(device.Name)))
+        foreach (var pairedDevice in pairedDevices.Where(device => LooksLikeSupportedModel(device.Name)))
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
@@ -112,6 +113,8 @@ public sealed class WindowsBluetoothTransport : IBluetoothTransport
         }
 
         var devices = new ConcurrentDictionary<ulong, BluetoothDeviceInfo>();
+        var supportedDeviceFound = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scanError = BluetoothError.Success;
         var watcher = new BluetoothLEAdvertisementWatcher
         {
             ScanningMode = BluetoothLEScanningMode.Active,
@@ -136,9 +139,8 @@ public sealed class WindowsBluetoothTransport : IBluetoothTransport
                 var name = eventArgs.Advertisement.LocalName;
                 if (string.IsNullOrWhiteSpace(name))
                 {
-                    name = QcyUuids.IsN70(advertisement.VendorId)
-                        ? "QCY MeloBuds N70"
-                        : $"QCY device ({advertisement.VendorId})";
+                    name = QcyDeviceModel.FromVendorId(advertisement.VendorId)?.Name
+                        ?? $"QCY device ({advertisement.VendorId})";
                 }
 
                 var info = new BluetoothDeviceInfo(
@@ -164,23 +166,51 @@ public sealed class WindowsBluetoothTransport : IBluetoothTransport
                         ControlAddress = info.ControlAddress ?? previous.ControlAddress,
                         OtherAddress = info.OtherAddress ?? previous.OtherAddress,
                     });
+
+                if (QcyUuids.IsSupported(info.VendorId))
+                {
+                    supportedDeviceFound.TrySetResult();
+                }
+            }
+        }
+
+        void OnStopped(BluetoothLEAdvertisementWatcher _, BluetoothLEAdvertisementWatcherStoppedEventArgs eventArgs)
+        {
+            scanError = eventArgs.Error;
+            if (eventArgs.Error != BluetoothError.Success)
+            {
+                supportedDeviceFound.TrySetResult();
             }
         }
 
         watcher.Received += OnReceived;
+        watcher.Stopped += OnStopped;
         try
         {
             watcher.Start();
-            await Task.Delay(duration, cancellationToken);
+            // The advertising window can be short, so connect soon after a supported device appears.
+            // The grace period lets a second earbud or device report before the list is ranked.
+            await Task.WhenAny(Task.Delay(duration, cancellationToken), supportedDeviceFound.Task);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (scanError == BluetoothError.Success && supportedDeviceFound.Task.IsCompleted)
+            {
+                await Task.Delay(ScanGracePeriod, cancellationToken);
+            }
         }
         finally
         {
             watcher.Stop();
             watcher.Received -= OnReceived;
+            watcher.Stopped -= OnStopped;
+        }
+
+        if (scanError != BluetoothError.Success && devices.IsEmpty)
+        {
+            throw new InvalidOperationException($"Windows could not scan for Bluetooth devices: {scanError}.");
         }
 
         return devices.Values
-            .OrderByDescending(device => QcyUuids.IsN70(device.VendorId))
+            .OrderByDescending(device => QcyUuids.IsSupported(device.VendorId))
             .ThenByDescending(device => device.SignalStrength)
             .ToArray();
     }
@@ -262,11 +292,18 @@ public sealed class WindowsBluetoothTransport : IBluetoothTransport
         return value;
     }
 
+    private static bool LooksLikeSupportedModel(string? name) =>
+        LooksLikeN70(name) || LooksLikeMeloBudsPro(name);
+
     private static bool LooksLikeN70(string? name) =>
         !string.IsNullOrWhiteSpace(name) &&
         name.Contains("N70", StringComparison.OrdinalIgnoreCase) &&
         (name.Contains("QCY", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("MeloBuds", StringComparison.OrdinalIgnoreCase));
+
+    // Exact match: "MeloBuds Pro Plus" and "MeloBuds Pro+" are different products.
+    private static bool LooksLikeMeloBudsPro(string? name) =>
+        string.Equals(name?.Trim(), QcyDeviceModel.MeloBudsPro.Name, StringComparison.OrdinalIgnoreCase);
 
     private static async Task<BluetoothDeviceInfo?> CreateKnownDeviceAsync(
         string deviceId,
@@ -281,7 +318,7 @@ public sealed class WindowsBluetoothTransport : IBluetoothTransport
         }
 
         var name = string.IsNullOrWhiteSpace(bluetoothDevice.Name)
-            ? fallbackName ?? "QCY MeloBuds N70"
+            ? fallbackName ?? "QCY device"
             : bluetoothDevice.Name;
         return new BluetoothDeviceInfo(
             deviceId,
@@ -289,7 +326,7 @@ public sealed class WindowsBluetoothTransport : IBluetoothTransport
             bluetoothDevice.BluetoothAddress,
             null,
             null,
-            QcyUuids.N70BlackVendorId,
+            LooksLikeN70(name) ? QcyUuids.N70BlackVendorId : (ushort)0,
             short.MinValue,
             0,
             0,

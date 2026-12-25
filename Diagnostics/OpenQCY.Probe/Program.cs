@@ -17,7 +17,7 @@ if (windowsBatteryOnly)
     var windowsBattery = await transport.FindWindowsBatteryAsync();
     if (windowsBattery is null)
     {
-        Console.Error.WriteLine("Windows did not provide a battery reading for the N70.");
+        Console.Error.WriteLine("Windows did not provide a battery reading for the earbuds.");
         return 3;
     }
 
@@ -41,13 +41,21 @@ foreach (var device in devices)
         $"L {device.LeftBattery}% / R {device.RightBattery}% / case {device.CaseBattery}%");
 }
 
-var target = devices.FirstOrDefault(device => QcyUuids.IsN70(device.VendorId)) ?? devices[0];
+var target = devices.FirstOrDefault(device => QcyUuids.IsSupported(device.VendorId));
+if (target is null)
+{
+    Console.Error.WriteLine("None of the devices found is a supported model.");
+    return 4;
+}
+
+var model = QcyDeviceModel.FromVendorId(target.VendorId)!;
 Console.WriteLine($"Connecting to the {target.Name} control channel…");
 
 await using var connection = await transport.ConnectAsync(target);
-await using var client = await QcyDeviceClient.CreateAsync(connection);
-client.ProtocolTrace += (_, line) => Console.WriteLine($"  {line}");
-await client.RefreshAsync();
+await using var client = await QcyDeviceClient.CreateAsync(
+    connection,
+    model,
+    line => Console.WriteLine($"  {line}"));
 
 var state = client.State;
 Console.WriteLine($"Connected: {state.DeviceName}");
@@ -68,7 +76,7 @@ foreach (var characteristic in connection.Characteristics.OrderBy(item => item.U
 
 if (willDisableWearDetection)
 {
-    Console.WriteLine("Disabling wear detection and waiting for N70 confirmation…");
+    Console.WriteLine("Disabling wear detection and waiting for confirmation…");
     await client.SetWearDetectionAsync(false);
     Console.WriteLine($"Wear detection after confirmation: {BooleanText(client.State.WearDetectionEnabled)}");
 }

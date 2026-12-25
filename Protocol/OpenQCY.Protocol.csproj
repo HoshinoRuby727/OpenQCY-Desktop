@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="QcyAdvertisement.cs" />
     <Compile Include="QcyCommands.cs" />
+    <Compile Include="QcyDeviceModel.cs" />
     <Compile Include="QcyPacket.cs" />
     <Compile Include="QcyUuids.cs" />
   </ItemGroup>

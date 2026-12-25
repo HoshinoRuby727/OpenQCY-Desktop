@@ -9,7 +9,7 @@
     <Company>OpenQCY Community</Company>
     <Authors>GiorgioRafael and OpenQCY contributors</Authors>
     <Description>Open-source Windows controller for QCY earbuds.</Description>
-    <RepositoryUrl>https://github.com/GiorgioRafael/OpenQCY-Desktop</RepositoryUrl>
+    <RepositoryUrl>https://github.com/HoshinoRuby727/OpenQCY-Desktop</RepositoryUrl>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Platforms>x64;ARM64</Platforms>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant())</RuntimeIdentifier>
@@ -53,6 +53,7 @@
     <Compile Remove="Diagnostics\**\*.cs" />
     <Compile Remove="Protocol\QcyAdvertisement.cs" />
     <Compile Remove="Protocol\QcyCommands.cs" />
+    <Compile Remove="Protocol\QcyDeviceModel.cs" />
     <Compile Remove="Protocol\QcyPacket.cs" />
     <Compile Remove="Protocol\QcyUuids.cs" />
     <Compile Remove="Protocol\obj\**\*.cs" />

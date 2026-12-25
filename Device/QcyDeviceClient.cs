@@ -14,18 +14,21 @@ public sealed class QcyDeviceClient : IAsyncDisposable
     private readonly Dictionary<byte, TaskCompletionSource<byte[]>> _pendingResponses = [];
     private bool _disposed;
 
-    private QcyDeviceClient(IBluetoothDeviceConnection connection)
+    private QcyDeviceClient(IBluetoothDeviceConnection connection, QcyDeviceModel model)
     {
         _connection = connection;
+        Model = model;
         State = new QcyDeviceState
         {
             IsConnected = connection.IsConnected,
-            DeviceName = connection.Name,
+            DeviceName = model.Name,
         };
 
         _connection.ValueChanged += Connection_ValueChanged;
         _connection.Disconnected += Connection_Disconnected;
     }
+
+    public QcyDeviceModel Model { get; }
 
     public QcyDeviceState State { get; private set; }
 
@@ -34,10 +37,18 @@ public sealed class QcyDeviceClient : IAsyncDisposable
 
     public static async Task<QcyDeviceClient> CreateAsync(
         IBluetoothDeviceConnection connection,
+        QcyDeviceModel model,
+        Action<string>? trace = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(connection);
-        var client = new QcyDeviceClient(connection);
+        ArgumentNullException.ThrowIfNull(model);
+        var client = new QcyDeviceClient(connection, model);
+        if (trace is not null)
+        {
+            client.ProtocolTrace += (_, line) => trace(line);
+        }
+
         try
         {
             await client.InitializeAsync(cancellationToken);
@@ -65,6 +76,11 @@ public sealed class QcyDeviceClient : IAsyncDisposable
         })
         {
             await QueryAsync(opcode, cancellationToken);
+        }
+
+        if (Model.SupportsBalance)
+        {
+            await QueryAsync(QcyCommands.BalanceOpcode, cancellationToken);
         }
 
         if (State.Battery.Left is null)
@@ -108,21 +124,19 @@ public sealed class QcyDeviceClient : IAsyncDisposable
         else
         {
             throw new NotSupportedException(
-                "The N70 did not confirm a compatible wear-detection command on this connection.");
+                $"The {Model.ShortName} did not confirm a compatible wear-detection command on this connection.");
         }
 
         await WriteAndConfirmAsync(opcode, packet, cancellationToken);
     }
 
-    public async Task SetNoiseModeAsync(
-        QcyNoiseMode mode,
-        QcyNoiseCancellationMode cancellationMode = QcyNoiseCancellationMode.Adaptive,
+    public async Task SetNoiseControlAsync(
+        QcyNoiseControlState expected,
         CancellationToken cancellationToken = default)
     {
-        var expected = QcyNoiseControlState.Create(mode, cancellationMode);
         var response = await SendAndAwaitAsync(
             0x17,
-            QcyCommands.SetNoiseMode(mode, cancellationMode),
+            QcyCommands.SetNoiseControl(expected),
             cancellationToken);
         var confirmed = response is null ? null : QcyNoiseControlState.Parse(response);
         if (confirmed != expected)
@@ -134,7 +148,7 @@ public sealed class QcyDeviceClient : IAsyncDisposable
         if (confirmed != expected)
         {
             throw new InvalidOperationException(
-                $"The N70 reported {FormatNoiseState(confirmed)}, but the app requested {FormatNoiseState(expected)}.");
+                $"The {Model.ShortName} reported {FormatNoiseState(confirmed)}, but the app requested {FormatNoiseState(expected)}.");
         }
     }
 
@@ -165,15 +179,68 @@ public sealed class QcyDeviceClient : IAsyncDisposable
 
     public async Task SetEqualizerPresetAsync(byte presetIndex, CancellationToken cancellationToken = default)
     {
-        await _connection.WriteAsync(QcyUuids.Equalizer, QcyCommands.SetEqualizerPreset(presetIndex), cancellationToken);
-        await QueryAsync(0x22, cancellationToken);
+        if (_connection.Characteristics.Any(info => info.Uuid == QcyUuids.Equalizer && info.CanWrite))
+        {
+            await _connection.WriteAsync(
+                QcyUuids.Equalizer,
+                QcyCommands.SetEqualizerPreset(presetIndex),
+                cancellationToken);
+        }
+        else if (Model.SupportsPresetCommand)
+        {
+            await SendAndAwaitAsync(0x22, QcyCommands.SelectEqualizerPreset(presetIndex), cancellationToken);
+        }
+        else
+        {
+            throw new NotSupportedException($"The {Model.ShortName} does not expose equalizer presets.");
+        }
+
+        // Read back rather than trusting the write: the reply also carries the preset's curve.
+        var response = await QueryAsync(0x22, cancellationToken);
+        if (Model.SupportsPresetCommand && (response is not { Length: > 0 } || response[0] != presetIndex))
+        {
+            throw new InvalidOperationException(
+                $"The {Model.ShortName} did not switch to equalizer preset {presetIndex}.");
+        }
     }
+
+    public async Task SetBalanceAsync(byte value, CancellationToken cancellationToken = default)
+    {
+        await SendAndAwaitAsync(QcyCommands.BalanceOpcode, QcyCommands.SetBalance(value), cancellationToken);
+        var response = await QueryAsync(QcyCommands.BalanceOpcode, cancellationToken);
+        if (response is not { Length: > 0 } || response[0] != value)
+        {
+            throw new InvalidOperationException($"The {Model.ShortName} did not confirm the channel balance.");
+        }
+    }
+
+    /// <summary>Starts or stops the locator. The protocol defines no readable state for it.</summary>
+    public Task SetFindEarbudsAsync(bool active, CancellationToken cancellationToken = default) =>
+        Model.SupportsFindEarbuds
+            ? _connection.WriteAsync(QcyUuids.Command, QcyCommands.SetFindEarbuds(active), cancellationToken)
+            : throw new NotSupportedException($"The {Model.ShortName} does not support locating the earbuds.");
 
     public async Task SetCustomEqualizerAsync(
         IReadOnlyList<double> gains,
         CancellationToken cancellationToken = default)
     {
-        await WriteAndConfirmAsync(0x22, QcyCommands.BuildCustomEqualizer(gains), cancellationToken);
+        if (!Model.SupportsPresetCommand)
+        {
+            await WriteAndConfirmAsync(0x22, QcyCommands.BuildCustomEqualizer(gains), cancellationToken);
+            return;
+        }
+
+        // These models have no known dedicated custom slot: the curve belongs to the selected preset.
+        var slot = State.EqualizerPreset ?? throw new InvalidOperationException(
+            $"The {Model.ShortName} has not reported its current equalizer.");
+        await SendAndAwaitAsync(0x22, QcyCommands.BuildCustomEqualizer(gains, slot), cancellationToken);
+        var response = await QueryAsync(0x22, cancellationToken);
+        var confirmed = response is null ? null : QcyEqualizerState.ParseV2(response);
+        if (confirmed is null || confirmed.Bands.Count != gains.Count ||
+            confirmed.Bands.Where((band, index) => Math.Abs(band.Gain - gains[index]) > 0.01).Any())
+        {
+            throw new InvalidOperationException($"The {Model.ShortName} did not confirm the equalizer curve.");
+        }
     }
 
     public async Task SetKeyFunctionsAsync(
@@ -304,7 +371,7 @@ public sealed class QcyDeviceClient : IAsyncDisposable
         if (response is null)
         {
             throw new InvalidOperationException(
-                $"The N70 did not confirm command 0x{opcode:X2}; the change was not considered applied.");
+                $"The {Model.ShortName} did not confirm command 0x{opcode:X2}; the change was not considered applied.");
         }
     }
 
@@ -384,7 +451,7 @@ public sealed class QcyDeviceClient : IAsyncDisposable
         {
             foreach (var pending in _pendingResponses.Values)
             {
-                pending.TrySetException(new InvalidOperationException("The N70 disconnected during the command."));
+                pending.TrySetException(new InvalidOperationException($"The {Model.ShortName} disconnected during the command."));
             }
         }
     }
@@ -451,6 +518,9 @@ public sealed class QcyDeviceClient : IAsyncDisposable
                 {
                     AutoPowerOffMinutes = BinaryPrimitives.ReadUInt16LittleEndian(parameters),
                 });
+                break;
+            case QcyCommands.BalanceOpcode when parameters.Length >= 1:
+                UpdateState(state => state with { Balance = Math.Min(parameters[0], (byte)100) });
                 break;
             case 0x2F when parameters.Length >= 2:
                 UpdateState(state => state with { Battery = ParseBattery(parameters) });

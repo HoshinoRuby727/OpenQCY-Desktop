@@ -3,6 +3,7 @@
     x:Class="OpenQCY_Desktop.Views.TrayFlyout"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:services="using:OpenQCY_Desktop.Services"
     Background="#FF181E27"
     RequestedTheme="Dark">
 
@@ -33,13 +34,13 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="6">
-                    <Button Width="36" Height="36" CornerRadius="18" Style="{StaticResource RoundIconButtonStyle}" Click="OpenDesktop_Click" ToolTipService.ToolTip="Open settings">
+                    <Button Width="36" Height="36" CornerRadius="18" Style="{StaticResource RoundIconButtonStyle}" Click="OpenDesktop_Click" ToolTipService.ToolTip="{services:Tr Key='Open settings'}">
                         <FontIcon Glyph="&#xE8A7;" FontSize="14" />
                     </Button>
-                    <Button Width="36" Height="36" CornerRadius="18" Style="{StaticResource RoundIconButtonStyle}" Click="Close_Click" ToolTipService.ToolTip="Close panel">
+                    <Button Width="36" Height="36" CornerRadius="18" Style="{StaticResource RoundIconButtonStyle}" Click="Close_Click" ToolTipService.ToolTip="{services:Tr Key='Close panel'}">
                         <FontIcon Glyph="&#xE711;" FontSize="14" />
                     </Button>
-                    <Button Width="36" Height="36" CornerRadius="18" Style="{StaticResource RoundIconButtonStyle}" Click="Exit_Click" ToolTipService.ToolTip="Exit OpenQCY">
+                    <Button Width="36" Height="36" CornerRadius="18" Style="{StaticResource RoundIconButtonStyle}" Click="Exit_Click" ToolTipService.ToolTip="{services:Tr Key='Exit OpenQCY'}">
                         <FontIcon Glyph="&#xE7E8;" FontSize="14" />
                     </Button>
                 </StackPanel>
@@ -51,16 +52,16 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <Border Padding="10,8" Background="#0FFFFFFF" CornerRadius="14"><StackPanel Spacing="2"><TextBlock Style="{StaticResource CaptionStyle}" Text="Left" /><TextBlock FontSize="16" FontWeight="SemiBold" Text="{x:Bind ViewModel.LeftBatteryDisplay, Mode=OneWay}" /></StackPanel></Border>
-                <Border Grid.Column="1" Padding="10,8" Background="#0FFFFFFF" CornerRadius="14"><StackPanel Spacing="2"><TextBlock Style="{StaticResource CaptionStyle}" Text="Right" /><TextBlock FontSize="16" FontWeight="SemiBold" Text="{x:Bind ViewModel.RightBatteryDisplay, Mode=OneWay}" /></StackPanel></Border>
-                <Border Grid.Column="2" Padding="10,8" Background="#0FFFFFFF" CornerRadius="14"><StackPanel Spacing="2"><TextBlock Style="{StaticResource CaptionStyle}" Text="Case" /><TextBlock FontSize="16" FontWeight="SemiBold" Text="{x:Bind ViewModel.CaseBatteryDisplay, Mode=OneWay}" /></StackPanel></Border>
+                <Border Padding="10,8" Background="#0FFFFFFF" CornerRadius="14"><StackPanel Spacing="2"><TextBlock Style="{StaticResource CaptionStyle}" Text="{services:Tr Key='Left'}" /><TextBlock FontSize="16" FontWeight="SemiBold" Text="{x:Bind ViewModel.LeftBatteryDisplay, Mode=OneWay}" /></StackPanel></Border>
+                <Border Grid.Column="1" Padding="10,8" Background="#0FFFFFFF" CornerRadius="14"><StackPanel Spacing="2"><TextBlock Style="{StaticResource CaptionStyle}" Text="{services:Tr Key='Right'}" /><TextBlock FontSize="16" FontWeight="SemiBold" Text="{x:Bind ViewModel.RightBatteryDisplay, Mode=OneWay}" /></StackPanel></Border>
+                <Border Grid.Column="2" Padding="10,8" Background="#0FFFFFFF" CornerRadius="14"><StackPanel Spacing="2"><TextBlock Style="{StaticResource CaptionStyle}" Text="{services:Tr Key='Case'}" /><TextBlock FontSize="16" FontWeight="SemiBold" Text="{x:Bind ViewModel.CaseBatteryDisplay, Mode=OneWay}" /></StackPanel></Border>
             </Grid>
 
             <Border Padding="15" Background="#0FFFFFFF" CornerRadius="18">
                 <StackPanel Spacing="10">
-                    <TextBlock Style="{StaticResource CardTitleStyle}" Text="Noise control" />
+                    <TextBlock Style="{StaticResource CardTitleStyle}" Text="{services:Tr Key='Noise control'}" />
                     <RadioButtons
-                        ItemsSource="{x:Bind ViewModel.NoiseModes}"
+                        ItemsSource="{x:Bind ViewModel.NoiseModes}" ItemTemplate="{StaticResource TranslatedItemTemplate}"
                         SelectedItem="{x:Bind ViewModel.SelectedNoiseMode, Mode=TwoWay}" />
                     <Border
                         x:Name="NoiseCancellationDetails"
@@ -71,10 +72,10 @@
                         BorderThickness="1"
                         CornerRadius="12">
                         <StackPanel Spacing="6">
-                            <TextBlock FontSize="11" FontWeight="SemiBold" Text="Cancellation mode" />
+                            <TextBlock FontSize="11" FontWeight="SemiBold" Text="{services:Tr Key='Cancellation mode'}" />
                             <RadioButtons
                                 MaxColumns="2"
-                                ItemsSource="{x:Bind ViewModel.NoiseCancellationModes}"
+                                ItemsSource="{x:Bind ViewModel.NoiseCancellationModes}" ItemTemplate="{StaticResource TranslatedItemTemplate}"
                                 SelectedItem="{x:Bind ViewModel.SelectedNoiseCancellationMode, Mode=TwoWay}" />
                         </StackPanel>
                     </Border>
@@ -95,12 +96,12 @@
                             <ToggleSwitch
                                 MinWidth="0"
                                 HorizontalAlignment="Right"
-                                AutomationProperties.Name="Wear detection"
+                                AutomationProperties.Name="{services:Tr Key='Wear detection'}"
                                 OffContent=""
                                 OnContent=""
                                 IsOn="{x:Bind ViewModel.WearDetection, Mode=TwoWay}" />
                         </Grid>
-                        <TextBlock FontSize="13" FontWeight="SemiBold" Text="Wear detection" />
+                        <TextBlock FontSize="13" FontWeight="SemiBold" Text="{services:Tr Key='Wear detection'}" />
                     </StackPanel>
                 </Border>
                 <Border Grid.Column="1" Padding="10" Background="#0FFFFFFF" CornerRadius="16">
@@ -112,18 +113,18 @@
                             <ToggleSwitch
                                 MinWidth="0"
                                 HorizontalAlignment="Right"
-                                AutomationProperties.Name="Game mode"
+                                AutomationProperties.Name="{services:Tr Key='Game mode'}"
                                 OffContent=""
                                 OnContent=""
                                 IsOn="{x:Bind ViewModel.GameModeEnabled, Mode=TwoWay}" />
                         </Grid>
-                        <TextBlock FontSize="13" FontWeight="SemiBold" Text="Game mode" />
+                        <TextBlock FontSize="13" FontWeight="SemiBold" Text="{services:Tr Key='Game mode'}" />
                     </StackPanel>
                 </Border>
             </Grid>
 
             <StackPanel Spacing="4">
-                <TextBlock FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource OpenQCYAccentBrush}" Text="VALIDATED QCY CONTROL" />
+                <TextBlock FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource OpenQCYAccentBrush}" Text="{services:Tr Key='VALIDATED QCY CONTROL'}" />
                 <TextBlock MaxHeight="34" Style="{StaticResource CaptionStyle}" Text="{x:Bind ViewModel.SaveStatus, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
             </StackPanel>
         </StackPanel>
